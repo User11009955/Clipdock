@@ -20,7 +20,7 @@
 
 ## Запуск на Windows
 
-Нужны Python 3.12+ и ffmpeg в PATH. Для YouTube также нужен Deno: положить `deno.exe` в папку `bin` или установить в PATH. Без Deno часть форматов может не появиться.
+Нужны Python 3.11+ (рекомендуется 3.12+) и ffmpeg в PATH. Для YouTube также нужен Deno: положить `deno.exe` в папку `bin` или установить в PATH. Без Deno часть форматов может не появиться.
 
 ```powershell
 cd C:\progi\clipdock
