@@ -1,0 +1,5 @@
+flask
+yt-dlp
+yt-dlp-ejs
+waitress
+mutagen

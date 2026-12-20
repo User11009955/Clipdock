@@ -1,0 +1,1583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ClipDock</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #0c0d10;
+      --surface: #13151a;
+      --surface-2: #191c23;
+      --surface-hover: #20242e;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.15);
+      --fg: #eceef2;
+      --muted: #8b90a0;
+      --muted-2: #5d6272;
+      --accent: #f97316;
+      --accent-hover: #ea580c;
+      --accent-soft: rgba(249, 115, 22, 0.14);
+      --accent-border: rgba(249, 115, 22, 0.4);
+      --success: #22c55e;
+      --success-soft: rgba(34, 197, 94, 0.12);
+      --error: #ef4444;
+      --error-soft: rgba(239, 68, 68, 0.1);
+      --radius: 12px;
+      --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+      --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: var(--sans);
+      background:
+        radial-gradient(900px 420px at 22% -10%, rgba(249, 115, 22, 0.07), transparent 60%),
+        var(--bg);
+      color: var(--fg);
+      min-height: 100vh;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 28px 24px 64px;
+    }
+
+    /* Top bar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      user-select: none;
+    }
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: linear-gradient(145deg, var(--accent), #c2410c);
+      display: grid;
+      place-items: center;
+      color: #fff;
+      box-shadow: 0 4px 14px rgba(249, 115, 22, 0.28);
+    }
+    .brand-name {
+      font-size: 1.05rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--fg);
+    }
+    .brand-name span { color: var(--muted); font-weight: 400; }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .active-pill {
+      display: none;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: #fdba74;
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      font-variant-numeric: tabular-nums;
+    }
+    .active-pill.visible { display: inline-flex; }
+    .active-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      animation: pulse 1.4s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+    .kbd-hint {
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      color: var(--muted-2);
+    }
+    .kbd-hint kbd {
+      padding: 2px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-family: inherit;
+    }
+
+    /* Layout */
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 320px;
+      gap: 20px;
+      align-items: start;
+    }
+
+    /* Command Dock */
+    .dock {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      transition: border-color 0.2s, box-shadow 0.2s;
+      overflow: hidden;
+    }
+    .dock:focus-within {
+      border-color: var(--border-strong);
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 14px 36px rgba(0, 0, 0, 0.35);
+    }
+
+    .dock-input-wrap {
+      position: relative;
+      padding: 14px 16px 10px;
+    }
+    textarea {
+      width: 100%;
+      min-height: 62px;
+      max-height: 180px;
+      border: none;
+      background: transparent;
+      color: var(--fg);
+      font-family: var(--mono);
+      font-size: 0.84rem;
+      line-height: 1.5;
+      outline: none;
+      resize: vertical;
+    }
+    textarea::placeholder { color: var(--muted-2); }
+
+    .dock-input-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 6px;
+    }
+    .url-count {
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      color: var(--muted-2);
+      font-variant-numeric: tabular-nums;
+    }
+    .url-count.has-links { color: var(--muted); }
+    .input-actions {
+      display: flex;
+      gap: 6px;
+    }
+    .ghost-btn {
+      padding: 4px 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 0.68rem;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .ghost-btn:hover {
+      background: var(--surface-2);
+      border-color: var(--border-strong);
+      color: var(--fg);
+    }
+
+    .dock-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      background: rgba(255, 255, 255, 0.015);
+      border-top: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .pill-group {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 9px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      gap: 2px;
+    }
+    .pill {
+      padding: 6px 12px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      font-weight: 500;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .pill:hover:not(.active) { color: var(--fg); }
+    .pill.active {
+      background: var(--surface-hover);
+      color: var(--fg);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+
+    .fetch-btn {
+      padding: 8px 20px;
+      border: none;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      font-family: var(--sans);
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, transform 0.1s;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .fetch-btn:hover { background: var(--accent-hover); }
+    .fetch-btn:active { transform: scale(0.98); }
+    .fetch-btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+    /* Options strip */
+    .options-strip {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .toggle-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 0.74rem;
+      font-weight: 500;
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.15s;
+    }
+    .toggle-chip input {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .toggle-chip .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--muted-2);
+      transition: background 0.15s, box-shadow 0.15s;
+    }
+    .toggle-chip:hover:not(.disabled) {
+      border-color: var(--border-strong);
+      color: var(--fg);
+    }
+    .toggle-chip.active {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: #fdba74;
+    }
+    .toggle-chip.active .dot {
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+    }
+    .toggle-chip.disabled {
+      opacity: 0.38;
+      cursor: not-allowed;
+    }
+
+    .sub-format-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px 4px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+    .sub-format-wrap.disabled { opacity: 0.38; }
+
+    .opt-select {
+      padding: 3px 6px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface-2);
+      color: var(--fg);
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      outline: none;
+      cursor: pointer;
+    }
+    .opt-select:focus { border-color: var(--accent-border); }
+    .opt-select:disabled { opacity: 0.45; cursor: not-allowed; }
+    .opt-select option, .opt-select optgroup {
+      background: var(--surface-2);
+      color: var(--fg);
+    }
+    .sub-select { max-width: 195px; }
+
+    .range-row {
+      display: none;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .range-row.open { display: flex; }
+    .opt-input {
+      flex: 1;
+      min-width: 0;
+      padding: 8px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--fg);
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    .opt-input:focus { border-color: var(--accent-border); }
+    .opt-input::placeholder { color: var(--muted-2); }
+    .opt-input:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* Cards */
+    .cards {
+      margin-top: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .card {
+      position: relative;
+      display: flex;
+      gap: 14px;
+      padding: 12px 14px 14px;
+      border-radius: var(--radius);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      animation: fadeSlide 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .card.card-error {
+      border-color: rgba(239, 68, 68, 0.28);
+      background: linear-gradient(180deg, rgba(239, 68, 68, 0.05), var(--surface));
+    }
+
+    .card-progress-track {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 3px;
+      background: rgba(255, 255, 255, 0.04);
+      overflow: hidden;
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+    .card-progress-track.active { opacity: 1; }
+    .card-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.35s ease;
+    }
+    .card-progress-track.done .card-progress-fill {
+      width: 100%;
+      background: var(--success);
+    }
+    .card-progress-track.indeterminate .card-progress-fill {
+      width: 38%;
+      animation: indet 1.2s ease-in-out infinite;
+    }
+    @keyframes indet {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(300%); }
+    }
+
+    .card-thumb {
+      width: 136px;
+      min-width: 136px;
+      height: 78px;
+      border-radius: 8px;
+      overflow: hidden;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+      position: relative;
+    }
+    .card-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .thumb-dur {
+      position: absolute;
+      right: 5px;
+      bottom: 5px;
+      padding: 2px 5px;
+      border-radius: 4px;
+      background: rgba(12, 13, 16, 0.82);
+      backdrop-filter: blur(4px);
+      color: var(--fg);
+      font-family: var(--mono);
+      font-size: 0.65rem;
+      font-variant-numeric: tabular-nums;
+    }
+    .thumb-badge {
+      position: absolute;
+      left: 5px;
+      top: 5px;
+      padding: 2px 5px;
+      border-radius: 4px;
+      background: rgba(12, 13, 16, 0.82);
+      border: 1px solid var(--border-strong);
+      color: #fdba74;
+      font-family: var(--mono);
+      font-size: 0.62rem;
+      font-weight: 500;
+    }
+    .no-thumb {
+      width: 100%;
+      height: 100%;
+      display: grid;
+      place-items: center;
+      color: var(--muted);
+    }
+    .no-thumb svg { width: 24px; height: 24px; }
+
+    .card-thumb.loading, .skeleton-line {
+      background: linear-gradient(90deg, var(--surface-2) 25%, #242834 50%, var(--surface-2) 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.4s infinite;
+    }
+    .skeleton-line { height: 12px; border-radius: 4px; margin-bottom: 8px; }
+    .skeleton-line.medium { width: 72%; }
+    .skeleton-line.short { width: 38%; height: 10px; }
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    .card-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .card-title {
+      font-size: 0.9rem;
+      font-weight: 600;
+      line-height: 1.3;
+      color: var(--fg);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-bottom: 3px;
+    }
+    .card-meta {
+      font-size: 0.72rem;
+      color: var(--muted);
+      margin-bottom: 9px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .card-actions {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .card-dl-btn {
+      padding: 6px 12px;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      background: var(--fg);
+      color: var(--bg);
+      font-family: var(--sans);
+      font-size: 0.74rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .card-dl-btn:hover:not(:disabled) { background: #fff; }
+    .card-dl-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .card-dl-btn.done {
+      background: var(--success-soft);
+      border-color: rgba(34, 197, 94, 0.35);
+      color: #86efac;
+    }
+    .card-dl-btn.done:hover { background: rgba(34, 197, 94, 0.2); }
+    .card-dl-btn.cancel {
+      background: transparent;
+      border-color: var(--border);
+      color: var(--muted);
+    }
+    .card-dl-btn.cancel:hover {
+      background: var(--error-soft);
+      border-color: rgba(239, 68, 68, 0.4);
+      color: #fca5a5;
+    }
+
+    .q-chip {
+      padding: 4px 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface-2);
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 0.68rem;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .q-chip:hover:not(.active) {
+      border-color: var(--border-strong);
+      color: var(--fg);
+    }
+    .q-chip.active {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: #fdba74;
+    }
+
+    .card-status {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+    .card-status.downloading { color: #fdba74; }
+    .card-status.done { color: #86efac; }
+    .card-status.error { color: #fca5a5; }
+
+    .sub-link {
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      color: #fdba74;
+      text-decoration: none;
+      padding: 3px 7px;
+      border-radius: 5px;
+      background: var(--accent-soft);
+    }
+    .sub-link:hover { text-decoration: underline; }
+
+    .card-error-icon {
+      width: 100%;
+      height: 100%;
+      display: grid;
+      place-items: center;
+      background: var(--error-soft);
+      color: var(--error);
+    }
+    .card-error-icon svg { width: 22px; height: 22px; }
+    .card-error-msg {
+      font-size: 0.76rem;
+      color: #fca5a5;
+      line-height: 1.4;
+      margin-top: 2px;
+    }
+    .card-error-url {
+      font-family: var(--mono);
+      font-size: 0.66rem;
+      color: var(--muted-2);
+      word-break: break-all;
+      margin-top: 4px;
+    }
+
+    .dl-all-bar { margin-top: 4px; }
+    .dl-all-btn {
+      width: 100%;
+      padding: 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      background: var(--surface-2);
+      color: var(--fg);
+      font-family: var(--sans);
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .dl-all-btn:hover:not(:disabled) {
+      background: var(--surface-hover);
+      border-color: rgba(255, 255, 255, 0.25);
+    }
+    .dl-all-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* History Sidebar */
+    .sidebar {
+      position: sticky;
+      top: 24px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      max-height: calc(100vh - 48px);
+      display: flex;
+      flex-direction: column;
+    }
+    .sidebar-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .sidebar-title {
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .count-badge {
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 0.66rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .history-list {
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-right: 2px;
+    }
+    .history-list::-webkit-scrollbar { width: 5px; }
+    .history-list::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 999px;
+    }
+    .history-empty {
+      padding: 28px 12px;
+      text-align: center;
+      font-size: 0.76rem;
+      color: var(--muted-2);
+    }
+    .history-item {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 11px;
+      border-radius: 9px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      transition: border-color 0.15s;
+    }
+    .history-item:hover { border-color: var(--border-strong); }
+    .history-item .card-title { font-size: 0.8rem; margin-bottom: 2px; }
+    .history-item .card-meta {
+      font-family: var(--mono);
+      font-size: 0.66rem;
+      margin-bottom: 0;
+    }
+    .history-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .hist-date {
+      font-family: var(--mono);
+      font-size: 0.64rem;
+      color: var(--muted-2);
+      font-variant-numeric: tabular-nums;
+    }
+    .hist-btn {
+      padding: 4px 9px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: transparent;
+      color: var(--fg);
+      font-family: var(--mono);
+      font-size: 0.66rem;
+      cursor: pointer;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: all 0.15s;
+    }
+    .hist-btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+    .hist-missing {
+      font-family: var(--mono);
+      font-size: 0.65rem;
+      color: var(--muted-2);
+    }
+
+    .spin {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border: 2px solid currentColor;
+      border-right-color: transparent;
+      border-radius: 50%;
+      animation: spin 0.6s linear infinite;
+      vertical-align: middle;
+      margin-right: 4px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    @media (max-width: 900px) {
+      .workspace { grid-template-columns: minmax(0, 1fr); }
+      .sidebar { position: static; max-height: none; }
+      .kbd-hint { display: none; }
+    }
+    @media (max-width: 540px) {
+      .app { padding: 20px 14px 48px; }
+      .card { flex-direction: column; }
+      .card-thumb { width: 100%; min-width: unset; height: 170px; }
+      .card-title { white-space: normal; }
+      .dock-bar { flex-direction: column; align-items: stretch; }
+      .pill-group { justify-content: space-between; }
+      .pill { flex: 1; text-align: center; }
+      .fetch-btn { justify-content: center; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v12"/>
+            <path d="m7 10 5 5 5-5"/>
+            <path d="M5 20h14"/>
+          </svg>
+        </div>
+        <div class="brand-name">Clip<span>Dock</span></div>
+      </div>
+      <div class="topbar-right">
+        <div id="activePill" class="active-pill">
+          <span class="active-dot"></span>
+          <span id="activeText">0 active</span>
+        </div>
+        <div class="kbd-hint"><kbd>Enter</kbd> to fetch</div>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <main>
+        <section class="dock">
+          <div class="dock-input-wrap">
+            <textarea id="urls" placeholder="Paste video, playlist, or VOD URLs (spaces, commas, or newlines)..." rows="2"></textarea>
+            <div class="dock-input-meta">
+              <span id="urlCount" class="url-count">Ready for links</span>
+              <div class="input-actions">
+                <button type="button" class="ghost-btn" onclick="pasteUrls()">Paste</button>
+                <button type="button" class="ghost-btn" onclick="clearUrls()">Clear</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="dock-bar">
+            <div class="pill-group">
+              <button type="button" class="pill active" data-format="video" onclick="setFormat(this)">MP4</button>
+              <button type="button" class="pill" data-format="audio" onclick="setFormat(this)">MP3</button>
+              <button type="button" class="pill" data-format="m4a" title="Original M4A/Opus without re-encoding" onclick="setFormat(this)">M4A</button>
+              <button type="button" class="pill" data-format="subs" onclick="setFormat(this)">SUBS</button>
+            </div>
+            <button type="button" class="fetch-btn" id="goBtn" onclick="go()">Fetch</button>
+          </div>
+        </section>
+
+        <div class="options-strip">
+          <label class="toggle-chip" id="optTrimChip" title="Cut segment by start/end timestamps">
+            <input type="checkbox" id="optTrim">
+            <span class="dot"></span>
+            <span>Trim</span>
+          </label>
+          <label class="toggle-chip" id="optSponsorChip">
+            <input type="checkbox" id="optSponsor">
+            <span class="dot"></span>
+            <span>SponsorBlock</span>
+          </label>
+          <label class="toggle-chip" id="optTagsChip">
+            <input type="checkbox" id="optTags" checked>
+            <span class="dot"></span>
+            <span>Tags &amp; cover</span>
+          </label>
+          <label class="toggle-chip" id="optSubsChip" title="Language is chosen per card after Fetch">
+            <input type="checkbox" id="optSubs">
+            <span class="dot"></span>
+            <span>Subtitles</span>
+          </label>
+          <div class="sub-format-wrap" id="subFormatWrap" title="Subtitle file format">
+            <span>Format</span>
+            <select id="subFormat" class="opt-select" disabled>
+              <option value="srt" selected>SRT</option>
+              <option value="vtt">VTT</option>
+              <option value="ass">ASS</option>
+              <option value="txt">TXT</option>
+              <option value="embed" id="subFormatEmbed">Embed</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="rangeRow" class="range-row">
+          <input type="text" id="startTime" class="opt-input" placeholder="Start (e.g. 01:12:00)">
+          <input type="text" id="endTime" class="opt-input" placeholder="End (e.g. 01:15:30)">
+        </div>
+
+        <div id="cards" class="cards"></div>
+      </main>
+
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <div class="sidebar-title">
+            History
+            <span id="historyCount" class="count-badge">0</span>
+          </div>
+          <button type="button" class="ghost-btn" onclick="loadHistory()">Refresh</button>
+        </div>
+        <div id="history" class="history-list">
+          <div class="history-empty">No downloads yet</div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    let currentFormat = 'video';
+    let cardData = [];
+    let subsBeforeSubsMode = false;
+    const DEFAULT_TITLE = document.title;
+
+    function isAudioFormat(fmt) {
+      return fmt === 'audio' || fmt === 'm4a';
+    }
+
+    function parseUrls(text) {
+      return [...new Set(text.split(/[\s,]+/).map(u => u.trim()).filter(u => u.startsWith('http')))];
+    }
+
+    function updateUrlMeta() {
+      const urls = parseUrls(document.getElementById('urls').value);
+      const el = document.getElementById('urlCount');
+      if (!urls.length) {
+        el.textContent = 'Ready for links';
+        el.classList.remove('has-links');
+      } else {
+        el.textContent = `${urls.length} link${urls.length === 1 ? '' : 's'} detected`;
+        el.classList.add('has-links');
+      }
+    }
+
+    async function pasteUrls() {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (!text) return;
+        const ta = document.getElementById('urls');
+        ta.value = ta.value.trim() ? `${ta.value.trim()}\n${text.trim()}` : text.trim();
+        updateUrlMeta();
+        ta.focus();
+      } catch {
+        document.getElementById('urls').focus();
+      }
+    }
+
+    function clearUrls() {
+      const ta = document.getElementById('urls');
+      ta.value = '';
+      updateUrlMeta();
+      ta.focus();
+    }
+
+    function getDownloadOptions() {
+      const trimActive = document.getElementById('optTrim').checked && currentFormat !== 'subs';
+      return {
+        start: trimActive ? document.getElementById('startTime').value.trim() : '',
+        end: trimActive ? document.getElementById('endTime').value.trim() : '',
+        sponsorblock: document.getElementById('optSponsor').checked,
+        embed_metadata: document.getElementById('optTags').checked,
+        subtitles: document.getElementById('optSubs').checked,
+        sub_format: document.getElementById('subFormat').value,
+      };
+    }
+
+    function notifyComplete(ok, text) {
+      document.title = `${ok ? '✓ Done' : '✗ Error'} — ClipDock`;
+      if ('Notification' in window && Notification.permission === 'granted') {
+        try { new Notification('ClipDock', { body: text }); } catch {}
+      }
+    }
+
+    window.addEventListener('focus', () => { document.title = DEFAULT_TITLE; });
+
+    function syncChipVisual(chipId, input) {
+      const chip = document.getElementById(chipId);
+      if (!chip) return;
+      chip.classList.toggle('active', input.checked);
+      chip.classList.toggle('disabled', input.disabled);
+    }
+
+    function syncSubControls() {
+      const subsOnly = currentFormat === 'subs';
+      const audioMode = isAudioFormat(currentFormat);
+      const optTrim = document.getElementById('optTrim');
+      const optSubs = document.getElementById('optSubs');
+      const optSponsor = document.getElementById('optSponsor');
+      const optTags = document.getElementById('optTags');
+      const subFormat = document.getElementById('subFormat');
+      const subFormatWrap = document.getElementById('subFormatWrap');
+      const embedOpt = document.getElementById('subFormatEmbed');
+      const startTime = document.getElementById('startTime');
+      const endTime = document.getElementById('endTime');
+      const rangeRow = document.getElementById('rangeRow');
+
+      if (subsOnly) {
+        optSubs.checked = true;
+        optSubs.disabled = true;
+        optTrim.disabled = true;
+        optSponsor.disabled = true;
+        optTags.disabled = true;
+        subFormat.disabled = false;
+        embedOpt.disabled = true;
+        startTime.disabled = true;
+        endTime.disabled = true;
+        if (subFormat.value === 'embed') subFormat.value = 'srt';
+      } else {
+        optSubs.disabled = false;
+        optTrim.disabled = false;
+        optSponsor.disabled = false;
+        optTags.disabled = false;
+        subFormat.disabled = !optSubs.checked;
+        embedOpt.disabled = !optSubs.checked || audioMode;
+        startTime.disabled = false;
+        endTime.disabled = false;
+        if (audioMode && subFormat.value === 'embed') subFormat.value = 'srt';
+      }
+
+      subFormatWrap.classList.toggle('disabled', subFormat.disabled);
+      rangeRow.classList.toggle('open', optTrim.checked && !subsOnly);
+
+      syncChipVisual('optTrimChip', optTrim);
+      syncChipVisual('optSponsorChip', optSponsor);
+      syncChipVisual('optTagsChip', optTags);
+      syncChipVisual('optSubsChip', optSubs);
+    }
+
+    function setFormat(btn) {
+      const oldFormat = currentFormat;
+      const newFormat = btn.dataset.format;
+      if (newFormat === 'subs' && oldFormat !== 'subs') {
+        subsBeforeSubsMode = document.getElementById('optSubs').checked;
+      }
+      if (newFormat !== 'subs' && oldFormat === 'subs') {
+        document.getElementById('optSubs').checked = subsBeforeSubsMode;
+      }
+      document.querySelectorAll('.pill').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      currentFormat = newFormat;
+      syncSubControls();
+      cardData.forEach((c, i) => {
+        if (c.status === 'ready') renderCard(i);
+      });
+    }
+
+    function fmtDur(s) {
+      if (!s) return '';
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const sec = Math.floor(s % 60);
+      if (h > 0) return `${h}:${m.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}`;
+      return `${m}:${sec.toString().padStart(2, '0')}`;
+    }
+
+    function fmtCodec(vcodec) {
+      if (!vcodec) return '';
+      const v = vcodec.toLowerCase();
+      if (v.startsWith('avc') || v.includes('h264')) return 'H.264';
+      if (v.startsWith('vp09') || v.startsWith('vp9')) return 'VP9';
+      if (v.startsWith('av01')) return 'AV1';
+      return vcodec;
+    }
+
+    function esc(s) {
+      const d = document.createElement('div');
+      d.textContent = s == null ? '' : String(s);
+      return d.innerHTML;
+    }
+
+    function fmtProgress(p) {
+      if (!p) return '';
+      const parts = [];
+      if (typeof p.percent === 'number') parts.push(`${p.percent.toFixed(1)}%`);
+      if (p.speed && !['NA', 'Unknown'].includes(p.speed)) parts.push(p.speed);
+      if (p.eta && !['NA', 'Unknown'].includes(p.eta)) parts.push(`ETA ${p.eta}`);
+      return parts.join(' · ');
+    }
+
+    function progressText(c) {
+      if (c.progress && c.progress.stage) return c.progress.stage;
+      const label = c.status === 'queued' ? 'Queued' : 'Downloading';
+      const p = fmtProgress(c.progress);
+      return p ? `${label} ${p}` : `${label}...`;
+    }
+
+    function applyProgressBar(idx) {
+      const c = cardData[idx];
+      const track = document.getElementById(`bar-track-${idx}`);
+      const fill = document.getElementById(`bar-fill-${idx}`);
+      if (!track || !fill || !c) return;
+
+      track.classList.remove('active', 'indeterminate', 'done');
+      if (c.status === 'done') {
+        track.classList.add('active', 'done');
+        fill.style.width = '100%';
+      } else if (c.status === 'queued' || c.status === 'downloading') {
+        track.classList.add('active');
+        const hasStage = c.progress && c.progress.stage;
+        const pct = c.progress && typeof c.progress.percent === 'number' ? c.progress.percent : null;
+        if (c.status === 'queued' || hasStage || pct === null) {
+          track.classList.add('indeterminate');
+          fill.style.width = '';
+        } else {
+          fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+        }
+      } else {
+        fill.style.width = '0%';
+      }
+    }
+
+    function updateProgress(idx) {
+      const c = cardData[idx];
+      const el = document.getElementById(`prog-${idx}`);
+      if (el) el.innerHTML = `<span class="spin"></span>${esc(progressText(c))}`;
+      applyProgressBar(idx);
+    }
+
+    function updateActiveBadge() {
+      const active = cardData.filter(c => c.status === 'queued' || c.status === 'downloading').length;
+      const pill = document.getElementById('activePill');
+      const text = document.getElementById('activeText');
+      pill.classList.toggle('visible', active > 0);
+      text.textContent = `${active} active`;
+    }
+
+    function isRuCode(code) { return code === 'ru' || code.startsWith('ru-'); }
+    function isEnCode(code) { return code === 'en' || code.startsWith('en-'); }
+
+    function pickDefaultSubtitleIndex(subs) {
+      if (!subs || !subs.length) return -1;
+      let i = subs.findIndex(s => s.kind === 'manual' && isRuCode(s.code));
+      if (i >= 0) return i;
+      i = subs.findIndex(s => s.kind === 'manual' && isEnCode(s.code));
+      if (i >= 0) return i;
+      i = subs.findIndex(s => s.kind === 'auto' && !s.translated);
+      if (i >= 0) return i;
+      i = subs.findIndex(s => s.kind === 'auto' && s.translated && isRuCode(s.code));
+      if (i >= 0) return i;
+      return 0;
+    }
+
+    function subtitleOptionsHtml(subs, selectedIdx) {
+      const groups = [
+        { label: 'Manual', items: [] },
+        { label: 'Auto (original)', items: [] },
+        { label: 'Auto-translate', items: [] },
+      ];
+      subs.forEach((s, i) => {
+        if (s.kind === 'manual') groups[0].items.push({ s, i });
+        else if (s.translated) groups[2].items.push({ s, i });
+        else groups[1].items.push({ s, i });
+      });
+      return groups.filter(g => g.items.length).map(g =>
+        `<optgroup label="${g.label}">` + g.items.map(({ s, i }) =>
+          `<option value="${i}"${i === selectedIdx ? ' selected' : ''}>${esc(s.name || s.code)} (${esc(s.code)})</option>`
+        ).join('') + `</optgroup>`
+      ).join('');
+    }
+
+    function pickSubtitle(idx, subIdx) {
+      if (cardData[idx]) cardData[idx].selectedSubIdx = subIdx;
+    }
+
+    function friendlyError(err) {
+      if (err.includes('not a bot') || err.includes('Sign in to confirm')) {
+        return 'YouTube requires sign-in cookies. Close the browser before starting ClipDock, or save cookies.txt into the ClipDock folder.';
+      }
+      if (err.includes('Unsupported URL')) return 'This URL is not supported';
+      if (err.includes('Video unavailable')) return 'Video is unavailable or private';
+      if (err.includes('Private video')) return 'This video is private';
+      if (err.includes('HTTP Error 403')) return 'Access denied by the platform';
+      if (err.includes('HTTP Error 404')) return 'Video not found';
+      if (err.includes('copyright')) return 'Video blocked due to copyright';
+      if (err.includes('geo')) return 'Video not available in your region';
+      if (err.includes('timed out') || err.includes('Timed out')) return 'Request timed out — try again';
+      if (err.includes('network') || err.includes('Network')) return 'Network error — check your connection';
+      return err.length > 90 ? err.slice(0, 90) + '...' : err;
+    }
+
+    document.getElementById('urls').addEventListener('input', updateUrlMeta);
+    document.getElementById('urls').addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); }
+    });
+
+    ['optTrim', 'optSponsor', 'optTags'].forEach(id => {
+      document.getElementById(id).addEventListener('change', syncSubControls);
+    });
+
+    document.getElementById('optSubs').addEventListener('change', () => {
+      syncSubControls();
+      cardData.forEach((c, i) => {
+        if (c.status === 'ready') renderCard(i);
+      });
+    });
+
+    async function go() {
+      const urls = parseUrls(document.getElementById('urls').value);
+      if (!urls.length) return;
+
+      cardData.forEach(c => { if (c._pollIv) clearInterval(c._pollIv); });
+
+      const btn = document.getElementById('goBtn');
+      const container = document.getElementById('cards');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spin"></span>Fetching';
+      container.innerHTML = '';
+      cardData = [];
+      updateActiveBadge();
+
+      for (let i = 0; i < urls.length; i++) {
+        if (urls[i].includes('list=')) {
+          try {
+            const res = await fetch('/api/playlist', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: urls[i] }),
+            });
+            const data = await res.json();
+            if (data.urls && data.urls.length) {
+              urls.splice(i, 1, ...data.urls);
+              i += data.urls.length - 1;
+            }
+          } catch {}
+        }
+      }
+
+      for (let i = 0; i < urls.length; i++) {
+        const url = urls[i];
+        const idx = cardData.length;
+        cardData.push({ url, status: 'loading' });
+        renderCard(idx);
+
+        try {
+          const res = await fetch('/api/info', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url }),
+          });
+          const data = await res.json();
+          if (data.error) {
+            cardData[idx] = { ...cardData[idx], status: 'info-error', error: data.error };
+          } else {
+            cardData[idx] = {
+              ...cardData[idx],
+              status: 'ready',
+              title: data.title || '',
+              thumbnail: data.thumbnail || '',
+              duration: data.duration,
+              uploader: data.uploader || '',
+              formats: data.formats || [],
+              selectedFormatId: data.formats?.[0]?.id || null,
+              subtitles: data.subtitles || [],
+              selectedSubIdx: pickDefaultSubtitleIndex(data.subtitles || []),
+            };
+          }
+        } catch (err) {
+          cardData[idx] = { ...cardData[idx], status: 'info-error', error: err.message };
+        }
+        renderCard(idx);
+      }
+
+      if (cardData.filter(c => c.status === 'ready').length > 1) {
+        renderDownloadAll();
+      }
+
+      btn.disabled = false;
+      btn.textContent = 'Fetch';
+    }
+
+    function renderCard(idx) {
+      const c = cardData[idx];
+      let el = document.getElementById(`card-${idx}`);
+      if (!el) {
+        el = document.createElement('div');
+        el.id = `card-${idx}`;
+        el.className = 'card';
+        document.getElementById('cards').appendChild(el);
+      }
+
+      if (c.status === 'loading') {
+        el.className = 'card';
+        el.innerHTML = `
+          <div class="card-thumb loading"></div>
+          <div class="card-body">
+            <div class="skeleton-line medium"></div>
+            <div class="skeleton-line short"></div>
+          </div>
+        `;
+        return;
+      }
+
+      if (c.status === 'info-error') {
+        el.className = 'card card-error';
+        el.innerHTML = `
+          <div class="card-thumb">
+            <div class="card-error-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="card-title" style="color:#fca5a5">Could not fetch video</div>
+            <div class="card-error-msg">${esc(friendlyError(c.error || ''))}</div>
+            <div class="card-error-url">${esc(c.url)}</div>
+          </div>
+        `;
+        updateActiveBadge();
+        return;
+      }
+
+      el.className = 'card';
+      const isAudio = isAudioFormat(currentFormat);
+      const isSubs = currentFormat === 'subs';
+      const durBadge = c.duration ? `<span class="thumb-dur">${fmtDur(c.duration)}</span>` : '';
+      const ccBadge = isSubs ? `<span class="thumb-badge">CC · ${(c.subtitles || []).length}</span>` : '';
+
+      let thumbHtml;
+      if (isAudio) {
+        thumbHtml = `<div class="no-thumb" style="color:var(--accent)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>${durBadge}`;
+      } else if (c.thumbnail) {
+        thumbHtml = `<img src="${esc(c.thumbnail)}" alt="">${ccBadge}${durBadge}`;
+      } else {
+        thumbHtml = `<div class="no-thumb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="m10 9 5 3-5 3z"/></svg></div>${ccBadge}${durBadge}`;
+      }
+
+      let qualityChips = '';
+      if (!isAudio && !isSubs && c.formats && c.formats.length > 1) {
+        qualityChips = c.formats.map(f => {
+          const codec = fmtCodec(f.vcodec);
+          const tip = codec ? ` title="${esc(codec)}"` : '';
+          return `<button type="button" class="q-chip${f.id === c.selectedFormatId ? ' active' : ''}"${tip} onclick="pickFormat(${idx}, '${esc(f.id)}')">${esc(f.label)}</button>`;
+        }).join('');
+      }
+
+      let subsHtml = '';
+      if (document.getElementById('optSubs').checked || isSubs) {
+        if (c.subtitles && c.subtitles.length) {
+          if (c.selectedSubIdx === undefined || c.selectedSubIdx < 0 || c.selectedSubIdx >= c.subtitles.length) {
+            c.selectedSubIdx = pickDefaultSubtitleIndex(c.subtitles);
+          }
+          subsHtml = `<select class="opt-select sub-select" title="Subtitle language" onchange="pickSubtitle(${idx}, parseInt(this.value, 10))">${subtitleOptionsHtml(c.subtitles, c.selectedSubIdx)}</select>`;
+        } else {
+          subsHtml = `<span class="card-status">No subs</span>`;
+        }
+      }
+
+      let actionHtml = '';
+      if (c.status === 'ready') {
+        const noSubsInSubsMode = isSubs && !(c.subtitles && c.subtitles.length);
+        actionHtml = `<button type="button" class="card-dl-btn" onclick="dlCard(${idx})"${noSubsInSubsMode ? ' disabled' : ''}>Download</button>${qualityChips}${subsHtml}`;
+      } else if (c.status === 'downloading' || c.status === 'queued') {
+        actionHtml = `<span class="card-status downloading" id="prog-${idx}"><span class="spin"></span>${esc(progressText(c))}</span>
+          <button type="button" class="card-dl-btn cancel" onclick="cancelCard(${idx})">Cancel</button>`;
+      } else if (c.status === 'done') {
+        const downloadedSubs = c.downloadedSubtitles || [];
+        let subsInfo = '';
+        if (downloadedSubs.length) {
+          if (c.saved) {
+            subsInfo = `<span class="card-status">+${downloadedSubs.length} sub${downloadedSubs.length === 1 ? '' : 's'}</span>`;
+          } else {
+            subsInfo = downloadedSubs.map((name, i) =>
+              `<a class="sub-link" href="/api/subtitle/${c.jobId}/${i}">${esc(name)}</a>`
+            ).join('');
+          }
+        }
+        if (c.saved) {
+          actionHtml = `<button type="button" class="card-dl-btn done" onclick="revealCard(${idx})">Open in Explorer</button>
+            <span class="card-status done" title="${esc(c.filename || '')}">${esc(c.filename || '')}</span>${subsInfo}`;
+        } else {
+          actionHtml = `<button type="button" class="card-dl-btn done" onclick="saveCard(${idx})">Save</button>
+            <span class="card-status done" title="${esc(c.filename || '')}">${esc(c.filename || '')}</span>${subsInfo}`;
+        }
+      } else if (c.status === 'error') {
+        actionHtml = `<button type="button" class="card-dl-btn" onclick="dlCard(${idx})">Retry</button>
+          <span class="card-status error">${esc(friendlyError(c.error || 'Download failed'))}</span>`;
+      }
+
+      el.innerHTML = `
+        <div class="card-thumb">${thumbHtml}</div>
+        <div class="card-body">
+          <div class="card-title" title="${esc(c.title || 'Untitled')}">${esc(c.title || 'Untitled')}</div>
+          <div class="card-meta">${esc(c.uploader || 'Unknown source')}</div>
+          <div class="card-actions">${actionHtml}</div>
+        </div>
+        <div class="card-progress-track" id="bar-track-${idx}">
+          <div class="card-progress-fill" id="bar-fill-${idx}"></div>
+        </div>
+      `;
+
+      applyProgressBar(idx);
+      updateActiveBadge();
+    }
+
+    function renderDownloadAll() {
+      const existing = document.getElementById('dl-all-bar');
+      if (existing) existing.remove();
+
+      const bar = document.createElement('div');
+      bar.id = 'dl-all-bar';
+      bar.className = 'dl-all-bar';
+      bar.innerHTML = `<button type="button" class="dl-all-btn" onclick="dlAll()">Download All</button>`;
+      document.getElementById('cards').appendChild(bar);
+    }
+
+    function pickFormat(idx, formatId) {
+      cardData[idx].selectedFormatId = formatId;
+      renderCard(idx);
+    }
+
+    async function dlCard(idx) {
+      const c = cardData[idx];
+      if (currentFormat === 'subs' && !(c.subtitles && c.subtitles.length)) {
+        c.status = 'error';
+        c.error = 'No subtitles available';
+        renderCard(idx);
+        return;
+      }
+      if (c._pollIv) clearInterval(c._pollIv);
+      c.status = 'queued';
+      c.progress = null;
+      c.error = null;
+      c.downloadedSubtitles = [];
+      renderCard(idx);
+
+      if ('Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+
+      const dlOpts = getDownloadOptions();
+      const sub = (c.subtitles && c.selectedSubIdx >= 0) ? c.subtitles[c.selectedSubIdx] : null;
+      if (currentFormat === 'subs') {
+        dlOpts.subtitles = true;
+      } else {
+        dlOpts.subtitles = dlOpts.subtitles && !!sub;
+      }
+      if (sub) {
+        dlOpts.subtitle_lang = sub.code;
+        dlOpts.subtitle_kind = sub.kind;
+      }
+
+      try {
+        const res = await fetch('/api/download', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: c.url,
+            format: currentFormat,
+            format_id: c.selectedFormatId,
+            title: c.title || '',
+            ...dlOpts,
+          }),
+        });
+        const data = await res.json();
+        if (data.error) {
+          c.status = 'error';
+          c.error = data.error;
+          renderCard(idx);
+          return;
+        }
+        c.jobId = data.job_id;
+        pollCard(idx);
+      } catch (err) {
+        c.status = 'error';
+        c.error = err.message;
+        renderCard(idx);
+      }
+    }
+
+    function pollCard(idx) {
+      const c = cardData[idx];
+      const iv = setInterval(async () => {
+        try {
+          const res = await fetch(`/api/status/${c.jobId}`);
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Job not found');
+          if (data.status === 'done') {
+            clearInterval(iv);
+            c._pollIv = null;
+            c.status = 'done';
+            c.filename = data.filename;
+            c.saved = !!data.saved;
+            c.downloadedSubtitles = data.subtitles || [];
+            c.progress = data.progress;
+            renderCard(idx);
+            if (!c.saved) saveCard(idx);
+            notifyComplete(true, `${c.filename || 'Download'} — download complete`);
+            loadHistory();
+          } else if (data.status === 'error') {
+            clearInterval(iv);
+            c._pollIv = null;
+            c.status = 'error';
+            c.error = data.error;
+            renderCard(idx);
+            notifyComplete(false, `${c.title || 'Download'} — ${friendlyError(c.error || 'Download failed')}`);
+          } else {
+            c.status = data.status;
+            c.progress = data.progress;
+            updateProgress(idx);
+          }
+        } catch {
+          clearInterval(iv);
+          c._pollIv = null;
+          c.status = 'error';
+          c.error = 'Lost connection to server';
+          renderCard(idx);
+        }
+      }, 1000);
+      c._pollIv = iv;
+    }
+
+    function cancelCard(idx) {
+      const c = cardData[idx];
+      if (!c.jobId) return;
+      fetch(`/api/cancel/${c.jobId}`, { method: 'POST' }).catch(() => {});
+    }
+
+    function saveCard(idx) {
+      const c = cardData[idx];
+      if (!c.jobId) return;
+      const a = document.createElement('a');
+      a.href = `/api/file/${c.jobId}`;
+      a.download = c.filename || '';
+      a.click();
+    }
+
+    function revealCard(idx) {
+      const c = cardData[idx];
+      if (!c.jobId) return;
+      fetch(`/api/reveal/${c.jobId}`, { method: 'POST' }).catch(() => {});
+    }
+
+    function fmtDate(ts) {
+      if (!ts) return '';
+      try {
+        const d = new Date(ts * 1000);
+        return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      } catch {
+        return '';
+      }
+    }
+
+    function renderHistory(items) {
+      const el = document.getElementById('history');
+      const countEl = document.getElementById('historyCount');
+      countEl.textContent = items ? items.length : 0;
+
+      if (!items || !items.length) {
+        el.innerHTML = '<div class="history-empty">No downloads yet</div>';
+        return;
+      }
+      el.innerHTML = items.map(h => {
+        const title = h.title || h.filename || h.url || 'Untitled';
+        let btn = '';
+        if (h.saved && h.exists) {
+          btn = `<button type="button" class="hist-btn" onclick="revealHistory('${esc(h.id)}')">Explorer</button>`;
+        } else if (h.exists) {
+          btn = `<a class="hist-btn" href="/api/history/file/${esc(h.id)}">Save</a>`;
+        } else {
+          btn = `<span class="hist-missing">removed</span>`;
+        }
+        return `<div class="history-item">
+          <div>
+            <div class="card-title" title="${esc(title)}">${esc(title)}</div>
+            <div class="card-meta" title="${esc(h.filename || '')}">${esc(h.filename || '')}</div>
+          </div>
+          <div class="history-foot">
+            <span class="hist-date">${esc(fmtDate(h.finished_at))}</span>
+            ${btn}
+          </div>
+        </div>`;
+      }).join('');
+    }
+
+    async function loadHistory() {
+      try {
+        const res = await fetch('/api/history');
+        if (!res.ok) return;
+        renderHistory(await res.json());
+      } catch {}
+    }
+
+    function revealHistory(id) {
+      fetch(`/api/history/reveal/${id}`, { method: 'POST' }).catch(() => {});
+    }
+
+    async function dlAll() {
+      const btn = document.querySelector('.dl-all-btn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Queueing...'; }
+
+      for (let i = 0; i < cardData.length; i++) {
+        const c = cardData[i];
+        if (c.status !== 'ready') continue;
+        if (currentFormat === 'subs' && !(c.subtitles && c.subtitles.length)) continue;
+        await dlCard(i);
+      }
+
+      if (btn) { btn.disabled = false; btn.textContent = 'Download All'; }
+    }
+
+    syncSubControls();
+    updateUrlMeta();
+    loadHistory();
+  </script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+services:
+  clipdock:
+    build: .
+    image: clipdock:latest
+    container_name: clipdock
+    ports:
+      - "8899:8899"
+    volumes:
+      - clipdock-downloads:/app/downloads
+    restart: unless-stopped
+
+volumes:
+  clipdock-downloads:
