@@ -345,26 +345,125 @@
 
     .range-row {
       display: none;
-      gap: 8px;
+      flex-direction: column;
+      gap: 10px;
       margin-top: 10px;
+      padding: 12px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
     }
     .range-row.open { display: flex; }
+
+    .range-inputs {
+      display: flex;
+      gap: 8px;
+    }
     .opt-input {
       flex: 1;
       min-width: 0;
       padding: 8px 12px;
       border: 1px solid var(--border);
       border-radius: 8px;
-      background: var(--surface);
+      background: var(--surface-2);
       color: var(--fg);
       font-family: var(--mono);
       font-size: 0.76rem;
+      font-variant-numeric: tabular-nums;
       outline: none;
       transition: border-color 0.15s;
     }
     .opt-input:focus { border-color: var(--accent-border); }
     .opt-input::placeholder { color: var(--muted-2); }
     .opt-input:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .trim-slider-box {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .trim-slider-box.disabled { opacity: 0.45; }
+
+    .trim-slider-wrap {
+      position: relative;
+      height: 22px;
+      display: flex;
+      align-items: center;
+    }
+    .trim-track {
+      position: relative;
+      width: 100%;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1);
+    }
+    .trim-fill {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0%;
+      width: 100%;
+      border-radius: 999px;
+      background: var(--accent);
+    }
+
+    .trim-range {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      margin: 0;
+      background: transparent;
+      pointer-events: none;
+      -webkit-appearance: none;
+      appearance: none;
+    }
+    .trim-range:focus { outline: none; }
+
+    .trim-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--fg);
+      border: 2px solid var(--accent);
+      box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+      cursor: grab;
+      pointer-events: auto;
+      transition: transform 0.12s, background 0.12s;
+    }
+    .trim-range::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+      background: #fff;
+    }
+    .trim-range::-webkit-slider-thumb:active { cursor: grabbing; }
+    .trim-range:disabled::-webkit-slider-thumb {
+      cursor: not-allowed;
+      border-color: var(--muted-2);
+    }
+
+    .trim-range::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--fg);
+      border: 2px solid var(--accent);
+      box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+      cursor: grab;
+      pointer-events: auto;
+    }
+    .trim-range::-moz-range-track { background: transparent; border: none; }
+
+    .trim-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--mono);
+      font-size: 0.68rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .trim-clip-len { color: #fdba74; }
 
     /* Cards */
     .cards {
@@ -862,8 +961,25 @@
         </div>
 
         <div id="rangeRow" class="range-row">
-          <input type="text" id="startTime" class="opt-input" placeholder="Start (e.g. 01:12:00)">
-          <input type="text" id="endTime" class="opt-input" placeholder="End (e.g. 01:15:30)">
+          <div class="range-inputs">
+            <input type="text" id="startTime" class="opt-input" placeholder="Start (e.g. 00:30)">
+            <input type="text" id="endTime" class="opt-input" placeholder="End (e.g. 02:15)">
+          </div>
+
+          <div id="trimSliderBox" class="trim-slider-box disabled">
+            <div class="trim-slider-wrap">
+              <div class="trim-track">
+                <div id="trimFill" class="trim-fill"></div>
+              </div>
+              <input type="range" id="trimSliderStart" class="trim-range" min="0" max="100" step="1" value="0" disabled>
+              <input type="range" id="trimSliderEnd" class="trim-range" min="0" max="100" step="1" value="100" disabled>
+            </div>
+            <div class="trim-meta">
+              <span id="trimMinLabel">00:00</span>
+              <span id="trimClipLen" class="trim-clip-len">Fetch a video to unlock timeline</span>
+              <span id="trimMaxLabel">--:--</span>
+            </div>
+          </div>
         </div>
 
         <div id="cards" class="cards"></div>
@@ -893,6 +1009,143 @@
     function isAudioFormat(fmt) {
       return fmt === 'audio' || fmt === 'm4a';
     }
+
+    let trimDuration = 0;
+
+    function parseTimestamp(str) {
+      const s = (str || '').trim();
+      if (!s) return null;
+      if (/^\d+(\.\d+)?$/.test(s)) return parseFloat(s);
+      const parts = s.split(':');
+      if (parts.length < 2 || parts.length > 3) return null;
+      const valid = parts.every((p, idx) =>
+        (idx === parts.length - 1 ? /^\d+(\.\d+)?$/ : /^\d+$/).test(p)
+      );
+      if (!valid) return null;
+      const nums = parts.map(Number);
+      return nums.length === 2
+        ? nums[0] * 60 + nums[1]
+        : nums[0] * 3600 + nums[1] * 60 + nums[2];
+    }
+
+    function fmtTimestamp(sec, forceHours = false) {
+      const s = Math.max(0, Math.floor(sec));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const rem = s % 60;
+      if (forceHours || h > 0) {
+        return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+      }
+      return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+    }
+
+    function renderTrimTrack() {
+      const sStart = document.getElementById('trimSliderStart');
+      const sEnd = document.getElementById('trimSliderEnd');
+      const fill = document.getElementById('trimFill');
+      const clipLen = document.getElementById('trimClipLen');
+
+      if (trimDuration <= 0) {
+        fill.style.left = '0%';
+        fill.style.width = '100%';
+        clipLen.textContent = 'Fetch a video to unlock timeline';
+        return;
+      }
+
+      const a = Number(sStart.value);
+      const b = Number(sEnd.value);
+      const leftPct = (a / trimDuration) * 100;
+      const rightPct = (b / trimDuration) * 100;
+
+      fill.style.left = `${leftPct}%`;
+      fill.style.width = `${Math.max(0, rightPct - leftPct)}%`;
+
+      // Чтобы левый бегунок не блокировался правым у самой правой границы
+      sStart.style.zIndex = (a >= trimDuration * 0.9 && a >= b) ? 4 : 2;
+      sEnd.style.zIndex = 3;
+
+      const span = Math.max(0, b - a);
+      clipLen.textContent = `Clip: ${fmtTimestamp(span, trimDuration >= 3600)}`;
+    }
+
+    function syncSlidersFromInputs() {
+      if (trimDuration <= 0) return;
+      const sStart = document.getElementById('trimSliderStart');
+      const sEnd = document.getElementById('trimSliderEnd');
+      const rawA = parseTimestamp(document.getElementById('startTime').value);
+      const rawB = parseTimestamp(document.getElementById('endTime').value);
+
+      let a = rawA === null ? 0 : Math.max(0, Math.min(trimDuration, rawA));
+      let b = rawB === null ? trimDuration : Math.max(0, Math.min(trimDuration, rawB));
+      if (a > b) a = b;
+
+      sStart.value = Math.floor(a);
+      sEnd.value = Math.ceil(b);
+      renderTrimTrack();
+    }
+
+    function updateTrimTimeline() {
+      const box = document.getElementById('trimSliderBox');
+      const sStart = document.getElementById('trimSliderStart');
+      const sEnd = document.getElementById('trimSliderEnd');
+      const minLbl = document.getElementById('trimMinLabel');
+      const maxLbl = document.getElementById('trimMaxLabel');
+
+      const firstTimed = cardData.find(c => typeof c.duration === 'number' && c.duration > 0);
+      const newDur = firstTimed ? Math.floor(firstTimed.duration) : 0;
+      const disabled = currentFormat === 'subs' || newDur <= 0;
+
+      trimDuration = newDur;
+      box.classList.toggle('disabled', disabled);
+      sStart.disabled = disabled;
+      sEnd.disabled = disabled;
+
+      if (newDur > 0) {
+        const useHours = newDur >= 3600;
+        sStart.max = newDur;
+        sEnd.max = newDur;
+        minLbl.textContent = fmtTimestamp(0, useHours);
+        maxLbl.textContent = fmtTimestamp(newDur, useHours);
+        syncSlidersFromInputs();
+      } else {
+        sStart.max = 100;
+        sEnd.max = 100;
+        sStart.value = 0;
+        sEnd.value = 100;
+        minLbl.textContent = '00:00';
+        maxLbl.textContent = '--:--';
+        renderTrimTrack();
+      }
+    }
+
+    document.getElementById('trimSliderStart').addEventListener('input', e => {
+      if (trimDuration <= 0) return;
+      const sEnd = document.getElementById('trimSliderEnd');
+      let a = Number(e.target.value);
+      const b = Number(sEnd.value);
+      if (a > b) {
+        a = b;
+        e.target.value = a;
+      }
+      document.getElementById('startTime').value = fmtTimestamp(a, trimDuration >= 3600);
+      renderTrimTrack();
+    });
+
+    document.getElementById('trimSliderEnd').addEventListener('input', e => {
+      if (trimDuration <= 0) return;
+      const sStart = document.getElementById('trimSliderStart');
+      const a = Number(sStart.value);
+      let b = Number(e.target.value);
+      if (b < a) {
+        b = a;
+        e.target.value = b;
+      }
+      document.getElementById('endTime').value = fmtTimestamp(b, trimDuration >= 3600);
+      renderTrimTrack();
+    });
+
+    document.getElementById('startTime').addEventListener('input', syncSlidersFromInputs);
+    document.getElementById('endTime').addEventListener('input', syncSlidersFromInputs);
 
     function parseUrls(text) {
       return [...new Set(text.split(/[\s,]+/).map(u => u.trim()).filter(u => u.startsWith('http')))];
@@ -1002,6 +1255,7 @@
       syncChipVisual('optSponsorChip', optSponsor);
       syncChipVisual('optTagsChip', optTags);
       syncChipVisual('optSubsChip', optSubs);
+      updateTrimTimeline();
     }
 
     function setFormat(btn) {
@@ -1184,6 +1438,7 @@
       btn.innerHTML = '<span class="spin"></span>Fetching';
       container.innerHTML = '';
       cardData = [];
+      updateTrimTimeline();
       updateActiveBadge();
 
       for (let i = 0; i < urls.length; i++) {
@@ -1236,6 +1491,7 @@
           cardData[idx] = { ...cardData[idx], status: 'info-error', error: err.message };
         }
         renderCard(idx);
+        updateTrimTimeline();
       }
 
       if (cardData.filter(c => c.status === 'ready').length > 1) {

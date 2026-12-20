@@ -20,16 +20,14 @@
 
 ## Запуск на Windows
 
-Нужны Python 3.11+ (рекомендуется 3.12+) и ffmpeg в PATH. Для YouTube также нужен Deno: положить `deno.exe` в папку `bin` или установить в PATH. Без Deno часть форматов может не появиться.
+Нужны Python 3.11+ (рекомендуется 3.12+) и ffmpeg в PATH. Для YouTube нужен Deno, но ставить его вручную не обязательно: `start_clipdock.cmd` сам скачает актуальный `deno.exe` в папку `bin`, если его там ещё нет.
 
 ```powershell
-cd C:\progi\clipdock
-python -m venv venv
-.\venv\Scripts\python.exe -m pip install -r requirements.txt
+cd C:\folder
 .\start_clipdock.cmd
 ```
 
-`start_clipdock.cmd` перед запуском обновляет yt-dlp и yt-dlp-ejs. Автообновление можно отключить переменной `CLIPDOCK_NO_UPDATE=1`.
+Где `C:\folder` — папка с ClipDock. При первом запуске `start_clipdock.cmd` сам создаст `venv`, установит зависимости из `requirements.txt` и скачает Deno. Перед каждым запуском он также обновляет yt-dlp и yt-dlp-ejs; автообновление можно отключить переменной `CLIPDOCK_NO_UPDATE=1`.
 
 ## Docker
 
