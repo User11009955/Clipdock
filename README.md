@@ -23,11 +23,11 @@
 Нужны Python 3.11+ (рекомендуется 3.12+) и ffmpeg в PATH. Для YouTube нужен Deno, но ставить его вручную не обязательно: `start_clipdock.cmd` сам скачает актуальный `deno.exe` в папку `bin`, если его там ещё нет.
 
 ```powershell
-cd C:\folder
+cd C:\Clipdock
 .\start_clipdock.cmd
 ```
 
-Где `C:\folder` — папка с ClipDock. При первом запуске `start_clipdock.cmd` сам создаст `venv`, установит зависимости из `requirements.txt` и скачает Deno. Перед каждым запуском он также обновляет yt-dlp и yt-dlp-ejs; автообновление можно отключить переменной `CLIPDOCK_NO_UPDATE=1`.
+Где `C:\Clipdock` — папка с ClipDock (пример пути). При первом запуске `start_clipdock.cmd` сам создаст `venv`, установит зависимости из `requirements.txt` и скачает Deno. Перед каждым запуском он также обновляет yt-dlp и yt-dlp-ejs; автообновление можно отключить переменной `CLIPDOCK_NO_UPDATE=1`. Скрипт работает в собственной папке (`%~dp0`), поэтому `venv`, `bin` и `downloads` всегда создаются рядом с ним, а не в папке, где открыт терминал.
 
 ## Docker
 
