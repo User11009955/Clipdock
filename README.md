@@ -32,13 +32,11 @@ ClipDock — портативная программа без установщи
    ```powershell
    git clone https://github.com/User11009955/Clipdock.git C:\Clipdock
    ```
-   (можно и просто распаковать архив с проектом в эту папку). Внутри должны оказаться `app.py`, `requirements.txt`, `start_clipdock.cmd` и папки `templates`, `static`.
 2. Откройте терминал в этой папке и запустите скрипт:
    ```powershell
    cd C:\Clipdock
    .\start_clipdock.cmd
    ```
-   Путь `C:\Clipdock` — пример, подставьте свою папку. Также можно дважды кликнуть по `start_clipdock.cmd` в проводнике или запустить его полным путём из любого места.
 3. При первом запуске `start_clipdock.cmd` сам:
    - создаст `venv` рядом со скриптом и установит зависимости из `requirements.txt`;
    - скачает актуальный `deno.exe` в `bin`;
