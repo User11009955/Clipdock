@@ -11,6 +11,7 @@ if not defined CLIPDOCK_NO_UPDATE (
   "venv\Scripts\python.exe" -m pip install -q --disable-pip-version-check -U yt-dlp yt-dlp-ejs
 )
 if not defined CLIPDOCK_SAVE_DIR set "CLIPDOCK_SAVE_DIR=%USERPROFILE%\Downloads\ClipDock"
+if not defined CLIPDOCK_MAX_WORKERS set "CLIPDOCK_MAX_WORKERS=4"
 set "EDGE=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
 if not exist "%EDGE%" set "EDGE=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
 if exist "%EDGE%" (
