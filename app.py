@@ -10,15 +10,29 @@ import json
 import re
 import subprocess
 import threading
+import urllib.request
+import webbrowser
+import zipfile
 from urllib.parse import urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from flask import Flask, request, jsonify, send_file, render_template, g
 
-app = Flask(__name__)
+FROZEN = bool(getattr(sys, "frozen", False))
+if FROZEN:
+    RESOURCE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(sys.executable)))
+    EXE_DIR = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    RESOURCE_DIR = os.path.dirname(os.path.abspath(__file__))
+    EXE_DIR = RESOURCE_DIR
+BASE_DIR = RESOURCE_DIR
+SUBPROCESS_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+app = Flask(
+    __name__,
+    template_folder=os.path.join(RESOURCE_DIR, "templates"),
+    static_folder=os.path.join(RESOURCE_DIR, "static"),
+)
 app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024 + 64 * 1024
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DOWNLOAD_DIR = os.path.join(BASE_DIR, "downloads")
-os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
 jobs = {}
 _jobs_lock = threading.Lock()
@@ -81,7 +95,7 @@ def _track_request_end(_error=None):
 
 # Путь к файлу cookies в формате Netscape (экспорт из браузера)
 COOKIES_FILE = os.environ.get("CLIPDOCK_COOKIES_FILE", "").strip()
-LEGACY_COOKIES_FILE = os.path.join(BASE_DIR, "cookies.txt")
+LEGACY_COOKIES_FILE = os.path.join(EXE_DIR, "cookies.txt")
 
 if os.environ.get("LOCALAPPDATA"):
     APP_DATA_DIR = os.path.join(os.environ["LOCALAPPDATA"], "ClipDock")
@@ -92,7 +106,10 @@ else:
     )
 COOKIE_DIR = os.path.join(APP_DATA_DIR, "cookies")
 SETTINGS_FILE = os.path.join(APP_DATA_DIR, "settings.json")
+TOOLS_DIR = os.path.join(APP_DATA_DIR, "bin") if FROZEN else os.path.join(BASE_DIR, "bin")
+DOWNLOAD_DIR = os.path.join(APP_DATA_DIR, "downloads") if FROZEN else os.path.join(BASE_DIR, "downloads")
 os.makedirs(APP_DATA_DIR, exist_ok=True)
+os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
 _settings_lock = threading.RLock()
 
@@ -135,19 +152,38 @@ IN_DOCKER = os.environ.get("CLIPDOCK_IN_DOCKER", "").strip().lower() in ("1", "t
 
 def _find_deno():
     for candidate in (
-        os.path.join(BASE_DIR, "bin", "deno.exe"),
-        os.path.join(BASE_DIR, "bin", "deno"),
+        os.path.join(TOOLS_DIR, "deno.exe"),
+        os.path.join(TOOLS_DIR, "deno"),
+        os.path.join(RESOURCE_DIR, "bin", "deno.exe"),
+        os.path.join(RESOURCE_DIR, "bin", "deno"),
     ):
         if os.path.isfile(candidate):
             return candidate
     return shutil.which("deno") or ""
 
 
+def _find_ytdlp_exe():
+    for candidate in (
+        os.path.join(TOOLS_DIR, "yt-dlp.exe"),
+        os.path.join(TOOLS_DIR, "yt-dlp"),
+    ):
+        if os.path.isfile(candidate):
+            return candidate
+    return shutil.which("yt-dlp") or ""
+
+
 # JS-рантайм для решения YouTube-челленджей (yt-dlp-ejs)
 DENO_PATH = _find_deno()
 
 # Куда сразу перемещать готовые файлы (пусто — скачивание через браузер, как раньше)
-_configured_save_dir = APP_SETTINGS.get("save_dir", os.environ.get("CLIPDOCK_SAVE_DIR", ""))
+if "save_dir" in APP_SETTINGS:
+    _configured_save_dir = APP_SETTINGS.get("save_dir", "")
+elif "CLIPDOCK_SAVE_DIR" in os.environ:
+    _configured_save_dir = os.environ.get("CLIPDOCK_SAVE_DIR", "")
+elif FROZEN:
+    _configured_save_dir = os.path.join(os.path.expanduser("~"), "Downloads", "ClipDock")
+else:
+    _configured_save_dir = ""
 SAVE_DIR = "" if IN_DOCKER else (_configured_save_dir.strip() if isinstance(_configured_save_dir, str) else "")
 PROXY = os.environ.get("CLIPDOCK_PROXY", "").strip()
 # Когда использовать cookies: "fallback" (сначала без них, с ними только при bot-wall),
@@ -157,7 +193,7 @@ COOKIE_MODE = os.environ.get("CLIPDOCK_COOKIE_MODE", "fallback").strip().lower()
 YOUTUBE_CLIENTS = os.environ.get("CLIPDOCK_YOUTUBE_CLIENTS", "").strip()
 INFO_CACHE_TTL = int(os.environ.get("CLIPDOCK_INFO_CACHE_TTL", "300"))
 HISTORY_FILE = os.path.join(APP_DATA_DIR, "history.json")
-LEGACY_HISTORY_FILE = os.path.join(BASE_DIR, "history.json")
+LEGACY_HISTORY_FILE = os.path.join(EXE_DIR, "history.json")
 HISTORY_LIMIT = 100
 
 # Настройки скорости загрузки (можно переопределить переменными окружения)
@@ -464,8 +500,22 @@ def _cookie_args(url=None):
     return []
 
 
+def _tool_env():
+    if not FROZEN:
+        return None
+    env = os.environ.copy()
+    env["PATH"] = TOOLS_DIR + os.pathsep + env.get("PATH", "")
+    return env
+
+
 def _ytdlp_base():
-    base = [sys.executable, "-u", "-m", "yt_dlp"]
+    if FROZEN:
+        exe = _find_ytdlp_exe()
+        if not exe:
+            raise RuntimeError("yt-dlp.exe is not installed")
+        base = [exe]
+    else:
+        base = [sys.executable, "-u", "-m", "yt_dlp"]
     if DENO_PATH and os.path.isfile(DENO_PATH):
         base += ["--js-runtimes", f"deno:{DENO_PATH}"]
     if PROXY:
@@ -535,6 +585,8 @@ def _run_ytdlp(args, timeout, url=None):
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            env=_tool_env(),
+            creationflags=SUBPROCESS_NO_WINDOW,
         )
         last = result
         if result.returncode == 0 or idx == len(plan) - 1:
@@ -639,7 +691,11 @@ def _terminate_process(proc):
         return
     try:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                creationflags=SUBPROCESS_NO_WINDOW,
+            )
         else:
             proc.terminate()
     except Exception:
@@ -760,6 +816,8 @@ def _run_download_cmd(job, args, options=None, is_subs_only=False):
             encoding="utf-8",
             errors="replace",
             bufsize=1,
+            env=_tool_env(),
+            creationflags=SUBPROCESS_NO_WINDOW,
         )
         with _jobs_lock:
             job["process"] = proc
@@ -2079,10 +2137,337 @@ def history_file(entry_id):
     )
 
 
+YTDLP_DOWNLOAD_URL = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+DENO_DOWNLOAD_URL = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip"
+FFMPEG_DOWNLOAD_URL = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+
+
+def _launcher_log(message):
+    try:
+        os.makedirs(APP_DATA_DIR, exist_ok=True)
+        path = os.path.join(APP_DATA_DIR, "launcher.log")
+        try:
+            if os.path.isfile(path) and os.path.getsize(path) > 2 * 1024 * 1024:
+                old = path + ".old"
+                if os.path.exists(old):
+                    os.remove(old)
+                os.replace(path, old)
+        except OSError:
+            pass
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}\n")
+    except OSError:
+        pass
+
+
+def _show_message(message, error=True):
+    if os.name == "nt":
+        try:
+            import ctypes
+            flags = 0x10 if error else 0x40
+            ctypes.windll.user32.MessageBoxW(0, str(message), "ClipDock", flags)
+            return
+        except Exception:
+            pass
+    stream = sys.stderr if error else sys.stdout
+    if stream is not None:
+        try:
+            print(message, file=stream)
+        except Exception:
+            pass
+
+
+def _download_url(url, destination, timeout=120):
+    tmp = destination + ".tmp"
+    last_error = None
+    for attempt in range(3):
+        try:
+            request_obj = urllib.request.Request(url, headers={"User-Agent": "ClipDock/1.0"})
+            with urllib.request.urlopen(request_obj, timeout=timeout) as response, open(tmp, "wb") as output:
+                shutil.copyfileobj(response, output)
+            if os.path.getsize(tmp) == 0:
+                raise OSError("empty response")
+            os.replace(tmp, destination)
+            return
+        except Exception as exc:
+            last_error = exc
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
+            if attempt < 2:
+                time.sleep(1.5)
+    raise RuntimeError(f"download failed: {last_error}")
+
+
+def _download_zip_entries(url, entries, timeout=300):
+    tmp_zip = os.path.join(TOOLS_DIR, f".download-{uuid.uuid4().hex}.zip.tmp")
+    cleanup_paths = [tmp_zip]
+    extracted = []
+    try:
+        _download_url(url, tmp_zip, timeout=timeout)
+        with zipfile.ZipFile(tmp_zip) as archive:
+            names = archive.namelist()
+            for destination, predicate in entries:
+                member = next((name for name in names if predicate(name)), None)
+                if not member:
+                    raise RuntimeError(f"file not found in archive: {os.path.basename(destination)}")
+                tmp_out = destination + "." + uuid.uuid4().hex + ".tmp"
+                cleanup_paths.append(tmp_out)
+                with archive.open(member) as source, open(tmp_out, "wb") as output:
+                    shutil.copyfileobj(source, output)
+                if os.path.getsize(tmp_out) == 0:
+                    raise RuntimeError(f"empty file in archive: {os.path.basename(destination)}")
+                extracted.append((tmp_out, destination))
+        for tmp_out, destination in extracted:
+            os.replace(tmp_out, destination)
+    finally:
+        for path in cleanup_paths:
+            try:
+                if os.path.exists(path):
+                    os.remove(path)
+            except OSError:
+                pass
+
+
+def _ensure_frozen_tools():
+    if not FROZEN:
+        return
+    os.makedirs(TOOLS_DIR, exist_ok=True)
+    stamp = os.path.join(APP_DATA_DIR, "yt-dlp-update.stamp")
+    ytdlp = os.path.join(TOOLS_DIR, "yt-dlp.exe")
+    if not os.path.isfile(ytdlp):
+        _launcher_log("Downloading yt-dlp.exe...")
+        _download_url(YTDLP_DOWNLOAD_URL, ytdlp)
+        try:
+            with open(stamp, "w", encoding="utf-8") as handle:
+                handle.write(time.strftime("%Y-%m-%d %H:%M:%S"))
+        except OSError:
+            pass
+    deno = os.path.join(TOOLS_DIR, "deno.exe")
+    if not os.path.isfile(deno) and not shutil.which("deno"):
+        try:
+            _launcher_log("Downloading deno.exe...")
+            _download_zip_entries(
+                DENO_DOWNLOAD_URL,
+                [(deno, lambda name: name.replace("\\", "/").lower().endswith("/deno.exe") or name.lower() == "deno.exe")],
+            )
+        except Exception as exc:
+            _launcher_log(f"Could not download deno.exe: {exc}")
+    ffmpeg = os.path.join(TOOLS_DIR, "ffmpeg.exe")
+    ffprobe = os.path.join(TOOLS_DIR, "ffprobe.exe")
+
+    def matches_ffmpeg(name):
+        normalized = name.replace("\\", "/").lower()
+        return normalized.endswith("/ffmpeg.exe") or normalized == "ffmpeg.exe"
+
+    def matches_ffprobe(name):
+        normalized = name.replace("\\", "/").lower()
+        return normalized.endswith("/ffprobe.exe") or normalized == "ffprobe.exe"
+
+    if (not os.path.isfile(ffmpeg) or not os.path.isfile(ffprobe)) and not (
+        shutil.which("ffmpeg") and shutil.which("ffprobe")
+    ):
+        try:
+            _launcher_log("Downloading ffmpeg.exe and ffprobe.exe...")
+            _download_zip_entries(
+                FFMPEG_DOWNLOAD_URL,
+                [(ffmpeg, matches_ffmpeg), (ffprobe, matches_ffprobe)],
+            )
+        except Exception as exc:
+            _launcher_log(f"Could not download ffmpeg/ffprobe: {exc}")
+    global DENO_PATH
+    DENO_PATH = _find_deno()
+
+
+def _maybe_update_ytdlp():
+    if not FROZEN:
+        return
+    if os.environ.get("CLIPDOCK_NO_UPDATE", "").strip().lower() in ("1", "true", "yes", "on"):
+        return
+    stamp = os.path.join(APP_DATA_DIR, "yt-dlp-update.stamp")
+    try:
+        if os.path.isfile(stamp) and time.time() - os.path.getmtime(stamp) < 86400:
+            return
+    except OSError:
+        pass
+    exe = _find_ytdlp_exe()
+    if not exe:
+        return
+    try:
+        _launcher_log("Updating yt-dlp.exe...")
+        result = subprocess.run(
+            [exe, "-U"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=300,
+            env=_tool_env(),
+            creationflags=SUBPROCESS_NO_WINDOW,
+        )
+        if result.returncode == 0:
+            try:
+                with open(stamp, "w", encoding="utf-8") as handle:
+                    handle.write(time.strftime("%Y-%m-%d %H:%M:%S"))
+            except OSError:
+                pass
+            _launcher_log("yt-dlp updated.")
+        else:
+            detail = (result.stderr or result.stdout or "").strip()[-300:]
+            _launcher_log(f"yt-dlp update failed: {detail}")
+    except Exception as exc:
+        _launcher_log(f"yt-dlp update error: {exc}")
+
+
+def _local_url(host, port):
+    display_host = host if host not in ("", "0.0.0.0", "::") else "127.0.0.1"
+    if ":" in display_host and not display_host.startswith("["):
+        display_host = f"[{display_host}]"
+    return f"http://{display_host}:{port}"
+
+
+_LOCAL_HTTP_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _health_status(url):
+    try:
+        with _LOCAL_HTTP_OPENER.open(url + "/api/health", timeout=1.5) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        return str(payload.get("status") or "")
+    except Exception:
+        return ""
+
+
+def _health_ready(url):
+    return _health_status(url) == "ready"
+
+
+def _open_browser(url):
+    if os.environ.get("CLIPDOCK_NO_BROWSER", "").strip().lower() in ("1", "true", "yes", "on"):
+        return
+    browser = os.environ.get("CLIPDOCK_BROWSER", "").strip()
+    if browser:
+        try:
+            subprocess.Popen([browser, url])
+            return
+        except OSError as exc:
+            _launcher_log(f"Could not open CLIPDOCK_BROWSER '{browser}': {exc}")
+    webbrowser.open(url)
+
+
+def _run_frozen_launcher():
+    port = int(os.environ.get("PORT", "8899"))
+    host = os.environ.get("HOST", "127.0.0.1")
+    url = _local_url(host, port)
+    no_browser = os.environ.get("CLIPDOCK_NO_BROWSER", "").strip().lower() in ("1", "true", "yes", "on")
+    mutex = None
+    kernel32 = None
+    if os.name == "nt":
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        wait_deadline = time.monotonic() + 300
+        while True:
+            mutex = kernel32.CreateMutexW(None, False, "Local\\ClipDock-Exe")
+            if not mutex:
+                _launcher_log("CreateMutexW failed; continuing without single-instance guard.")
+                break
+            if ctypes.get_last_error() != 183:
+                break
+            kernel32.CloseHandle(mutex)
+            mutex = None
+            if _health_status(url) == "ready":
+                if not no_browser:
+                    _open_browser(url)
+                return 0
+            if time.monotonic() >= wait_deadline:
+                _launcher_log("Another ClipDock instance is still starting; gave up after 300 seconds.")
+                return 1
+            time.sleep(0.5)
+    try:
+        status = _health_status(url)
+        if status == "ready":
+            if not no_browser:
+                _open_browser(url)
+            return 0
+        if status == "stopping":
+            for _ in range(120):
+                time.sleep(0.5)
+                status = _health_status(url)
+                if status == "":
+                    break
+                if status == "ready":
+                    if not no_browser:
+                        _open_browser(url)
+                    return 0
+        try:
+            _ensure_frozen_tools()
+        except Exception as exc:
+            _launcher_log(f"Tool setup failed: {exc}")
+            _show_message(
+                f"Не удалось подготовить инструменты ClipDock:\n{exc}\n\n"
+                f"Подробности: {os.path.join(APP_DATA_DIR, 'launcher.log')}"
+            )
+            return 1
+        _maybe_update_ytdlp()
+        try:
+            from waitress.server import create_server
+        except ImportError:
+            create_server = None
+        if not create_server:
+            _show_message("В сборке ClipDock отсутствует waitress. Переустановите приложение.")
+            return 1
+        try:
+            server = create_server(app, host=host, port=port, threads=8)
+        except Exception as exc:
+            _launcher_log(f"Server start failed on {host}:{port}: {exc}")
+            _show_message(
+                f"Не удалось запустить сервер ClipDock на {host}:{port}:\n{exc}\n\n"
+                "Возможно, порт уже занят другой программой."
+            )
+            return 1
+
+        def open_browser_when_ready():
+            for _ in range(120):
+                if _health_ready(url):
+                    if not no_browser:
+                        _open_browser(url)
+                    return
+                time.sleep(0.5)
+
+        threading.Thread(target=open_browser_when_ready, daemon=True, name="clipdock-open-browser").start()
+        auto_shutdown = os.environ.get("CLIPDOCK_AUTO_SHUTDOWN", "1")
+        try:
+            if auto_shutdown.strip().lower() in ("1", "true", "yes", "on"):
+                _serve_waitress_with_idle_shutdown(server)
+            else:
+                server.run()
+        except Exception as exc:
+            _launcher_log(f"Server runtime error: {exc}")
+            _show_message(
+                f"Сервер ClipDock завершился с ошибкой:\n{exc}\n\n"
+                f"Подробности: {os.path.join(APP_DATA_DIR, 'launcher.log')}"
+            )
+            return 1
+        return 0
+    finally:
+        if mutex and kernel32:
+            try:
+                kernel32.CloseHandle(mutex)
+            except Exception:
+                pass
+
+
 _ensure_cleanup_loop()
 
 
 if __name__ == "__main__":
+    if FROZEN:
+        raise SystemExit(_run_frozen_launcher())
     port = int(os.environ.get("PORT", 8899))
     host = os.environ.get("HOST", "127.0.0.1")
     try:

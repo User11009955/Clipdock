@@ -1,6 +1,10 @@
 .git
 .gitignore
+.github
 venv
+build
+dist
+*.spec
 bin
 downloads
 __pycache__

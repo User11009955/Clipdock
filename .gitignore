@@ -13,3 +13,6 @@ tempCodeRunnerFile.py
 cookies.txt
 history.json
 *.lnk
+build/
+dist/
+*.spec
