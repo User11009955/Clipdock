@@ -1,9 +1,14 @@
 .git
 .gitignore
+venv
+bin
 downloads
 __pycache__
 *.pyc
 *.pyo
+history.json
+cookies.txt
+start_clipdock*
 README.md
 LICENSE
 docker-compose.yml
