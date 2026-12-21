@@ -74,6 +74,7 @@ if errorlevel 1 (
   echo Failed to install Python dependencies.
   exit /b 1
 )
+type nul > "%CLIPDOCK_LOG_DIR%\last_update"
 exit /b 0
 
 :download_deno

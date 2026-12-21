@@ -348,6 +348,8 @@ def _normalize_cookie_domain(value):
             return canonical
         if value.endswith("." + alias):
             return value[:-len(alias)] + canonical
+    if value == "youtube.com" or value.endswith(".youtube.com"):
+        return "youtube.com"
     return value
 
 
@@ -657,21 +659,23 @@ def _handle_progress_line(job, line):
     if any(line.startswith(prefix) for prefix in _POSTPROCESS_PREFIXES):
         job["progress"] = {"percent": None, "speed": "", "eta": "", "stage": "Processing..."}
         job["updated"] = time.time()
-        return
-    if line.startswith("download:"):
-        line = line[len("download:"):].strip()
+        return False
+    if not line.startswith("download:"):
+        return False
+    line = line[len("download:"):].strip()
     parts = line.split("|")
     if len(parts) < 3:
-        return
+        return False
     pct_raw = parts[0].strip()
     if not pct_raw.endswith("%") and pct_raw.upper() not in ("NA", "N/A"):
-        return
+        return False
     try:
         percent = float(pct_raw.rstrip("%").strip())
     except ValueError:
         percent = None
     job["progress"] = {"percent": percent, "speed": parts[1].strip(), "eta": parts[2].strip()}
     job["updated"] = time.time()
+    return True
 
 
 def _is_transient_download_error(output):
@@ -758,13 +762,18 @@ def _run_download_cmd(job, args, options=None, is_subs_only=False):
         timer.daemon = True
         timer.start()
         lines = []
+        error_lines = []
         try:
             for raw in proc.stdout:
                 line = raw.rstrip("\r\n")
+                if _handle_progress_line(job, line):
+                    continue
+                clean = _ANSI_RE.sub("", line).strip()
+                if clean.startswith("ERROR:"):
+                    error_lines.append(clean)
                 lines.append(line)
                 if len(lines) > 200:
                     lines = lines[-200:]
-                _handle_progress_line(job, line)
             proc.wait()
         finally:
             timer.cancel()
@@ -772,7 +781,7 @@ def _run_download_cmd(job, args, options=None, is_subs_only=False):
                 _terminate_process(proc)
             with _jobs_lock:
                 job["process"] = None
-        return proc.returncode, lines
+        return proc.returncode, lines + error_lines
 
     def cookie_attempts():
         plan = _cookie_plan(job.get("url"))
@@ -1346,9 +1355,9 @@ def _idle_shutdown_loop(server, stop_event):
     global _idle_since
     while not stop_event.wait(5):
         now = time.monotonic()
-        active_downloads = _has_active_downloads()
         should_stop = False
         with _lifecycle_lock:
+            active_downloads = _has_active_downloads()
             stale_last_seen = None
             for tab_id, last_seen in list(_active_tabs.items()):
                 if now - last_seen > TAB_HEARTBEAT_TTL:
@@ -1437,7 +1446,7 @@ def _extract_subtitles(info):
 
 def _format_rank(fmt):
     height = fmt.get("height") or 0
-    vcodec = (fmt.get("vcodec") or "none").lower()
+    vcodec = str(fmt.get("vcodec") or "none").lower()
     is_h264 = vcodec.startswith("avc") or "h264" in vcodec
     codec_pref = 1 if (height <= 1080 and is_h264) else 0
     return (codec_pref, fmt.get("tbr") or 0)
@@ -1689,6 +1698,7 @@ def delete_cookie_profile(domain):
 def delete_all_cookie_profiles():
     with _settings_lock:
         failed = False
+        listing_failed = False
         try:
             if os.path.isdir(COOKIE_DIR):
                 for name in os.listdir(COOKIE_DIR):
@@ -1702,21 +1712,33 @@ def delete_all_cookie_profiles():
                             failed = True
         except OSError:
             failed = True
+            listing_failed = True
         try:
             os.remove(LEGACY_COOKIES_FILE)
         except FileNotFoundError:
             pass
         except OSError:
             failed = True
-        if failed:
+
+        if listing_failed:
+            _clear_info_cache()
             return jsonify({"error": "Could not remove all cookies files"}), 500
 
         previous_profiles = dict(APP_SETTINGS.get("cookie_profiles", {}))
-        APP_SETTINGS["cookie_profiles"] = {}
+        remaining_profiles = {}
+        for domain, value in previous_profiles.items():
+            if os.path.exists(_cookie_file_for_domain(domain)):
+                remaining_profiles[domain] = value
+        if os.path.exists(LEGACY_COOKIES_FILE) and "youtube.com" in previous_profiles:
+            remaining_profiles["youtube.com"] = previous_profiles["youtube.com"]
+        APP_SETTINGS["cookie_profiles"] = remaining_profiles
         if not _write_settings_locked():
             APP_SETTINGS["cookie_profiles"] = previous_profiles
+            _clear_info_cache()
             return jsonify({"error": "Could not save cookie settings"}), 500
         _clear_info_cache()
+        if failed:
+            return jsonify({"error": "Could not remove all cookies files"}), 500
     return jsonify(_settings_payload())
 
 
@@ -1761,10 +1783,12 @@ def get_info():
         # Build quality options — keep best format per resolution.
         # H.264 preferred only up to 1080p (YouTube has no H.264 above that).
         best_by_height = {}
-        for f in info.get("formats", []):
+        for f in info.get("formats") or []:
+            if not isinstance(f, dict):
+                continue
             height = f.get("height")
-            vcodec = (f.get("vcodec") or "none").lower()
-            if height and vcodec != "none":
+            vcodec = str(f.get("vcodec") or "none").lower()
+            if height and vcodec != "none" and f.get("format_id"):
                 existing = best_by_height.get(height)
                 if existing is None or _format_rank(f) > _format_rank(existing):
                     best_by_height[height] = f
@@ -1772,10 +1796,10 @@ def get_info():
         formats = []
         for height, f in best_by_height.items():
             formats.append({
-                "id": f["format_id"],
+                "id": f.get("format_id"),
                 "label": f"{height}p",
                 "height": height,
-                "vcodec": f.get("vcodec", ""),
+                "vcodec": f.get("vcodec") or "",
             })
         formats.sort(key=lambda x: x["height"], reverse=True)
 
