@@ -22,7 +22,8 @@ powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -Command ^
   "$q = [char]34;" ^
   "$wsh = New-Object -ComObject WScript.Shell;" ^
   "$targets = @(Join-Path ([Environment]::GetFolderPath('Programs')) 'ClipDock.lnk');" ^
-  "if ($env:CLIPDOCK_CREATE_DESKTOP -eq '1') { $targets += Join-Path ([Environment]::GetFolderPath('Desktop')) 'ClipDock.lnk' };" ^
+  "$desktop = [Environment]::GetFolderPath('DesktopDirectory');" ^
+  "if ($env:CLIPDOCK_CREATE_DESKTOP -eq '1' -and $desktop) { $targets += Join-Path $desktop 'ClipDock.lnk' };" ^
   "foreach ($lnk in $targets) {" ^
   "  $sc = $wsh.CreateShortcut($lnk);" ^
   "  $sc.TargetPath = $wscript;" ^
