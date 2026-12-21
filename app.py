@@ -211,13 +211,50 @@ CLEANUP_INTERVAL = int(os.environ.get("CLIPDOCK_CLEANUP_INTERVAL", "600"))
 # Очередь скачиваний: не больше MAX_WORKERS процессов yt-dlp одновременно
 download_executor = ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="clipdock-dl")
 
-# Профили браузеров Chromium для чтения cookies
-_BROWSER_COOKIE_PATHS = {
-    "brave": os.path.join(os.environ.get("LOCALAPPDATA", ""), "BraveSoftware", "Brave-Browser", "User Data", "Default", "Network", "Cookies"),
-    "edge": os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Edge", "User Data", "Default", "Network", "Cookies"),
-    "chrome": os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "User Data", "Default", "Network", "Cookies"),
-    "chromium": os.path.join(os.environ.get("LOCALAPPDATA", ""), "Chromium", "User Data", "Default", "Network", "Cookies"),
-}
+def _chromium_cookie_paths(name):
+    """Возможные пути к cookies Chromium-браузера для текущей ОС."""
+    home = os.path.expanduser("~")
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA", "")
+        bases = {
+            "brave": [os.path.join(local, "BraveSoftware", "Brave-Browser", "User Data")],
+            "edge": [os.path.join(local, "Microsoft", "Edge", "User Data")],
+            "chrome": [os.path.join(local, "Google", "Chrome", "User Data")],
+            "chromium": [os.path.join(local, "Chromium", "User Data")],
+        }.get(name, [])
+    elif sys.platform == "darwin":
+        support = os.path.join(home, "Library", "Application Support")
+        bases = {
+            "brave": [os.path.join(support, "BraveSoftware", "Brave-Browser")],
+            "edge": [os.path.join(support, "Microsoft Edge")],
+            "chrome": [os.path.join(support, "Google", "Chrome")],
+            "chromium": [os.path.join(support, "Chromium")],
+        }.get(name, [])
+    else:
+        config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+        bases = {
+            "brave": [
+                os.path.join(config, "BraveSoftware", "Brave-Browser"),
+                os.path.join(home, ".var", "app", "com.brave.Browser", "config", "BraveSoftware", "Brave-Browser"),
+            ],
+            "edge": [
+                os.path.join(config, "microsoft-edge"),
+                os.path.join(home, ".var", "app", "com.microsoft.Edge", "config", "microsoft-edge"),
+            ],
+            "chrome": [
+                os.path.join(config, "google-chrome"),
+                os.path.join(home, ".var", "app", "com.google.Chrome", "config", "google-chrome"),
+            ],
+            "chromium": [
+                os.path.join(config, "chromium"),
+                os.path.join(home, ".var", "app", "org.chromium.Chromium", "config", "chromium"),
+            ],
+        }.get(name, [])
+    paths = []
+    for base in bases:
+        paths.append(os.path.join(base, "Default", "Network", "Cookies"))
+        paths.append(os.path.join(base, "Default", "Cookies"))
+    return paths
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _SUBTITLE_EXTS = (".srt", ".vtt", ".ass", ".ssa", ".lrc")
@@ -322,27 +359,54 @@ def _is_file_readable(path):
         return False
 
 
+def _firefox_cookie_paths():
+    """Пути к cookies.sqlite профилей Firefox для текущей ОС."""
+    home = os.path.expanduser("~")
+    if os.name == "nt":
+        roots = [os.path.join(os.environ.get("APPDATA", ""), "Mozilla", "Firefox", "Profiles")]
+    elif sys.platform == "darwin":
+        roots = [os.path.join(home, "Library", "Application Support", "Firefox", "Profiles")]
+    else:
+        roots = [
+            os.path.join(home, ".mozilla", "firefox"),
+            os.path.join(home, "snap", "firefox", "common", ".mozilla", "firefox"),
+            os.path.join(home, ".var", "app", "org.mozilla.firefox", ".mozilla", "firefox"),
+        ]
+    paths = []
+    for root in roots:
+        if not root or not os.path.isdir(root):
+            continue
+        try:
+            entries = sorted(os.listdir(root))
+        except OSError:
+            continue
+        for entry in entries:
+            profile = os.path.join(root, entry)
+            if not os.path.isdir(profile):
+                continue
+            candidates = [profile]
+            if entry == "Profiles":
+                try:
+                    candidates = [os.path.join(profile, sub) for sub in sorted(os.listdir(profile))]
+                except OSError:
+                    continue
+            for candidate in candidates:
+                path = os.path.join(candidate, "cookies.sqlite")
+                if os.path.isfile(path):
+                    paths.append(path)
+    return paths
+
+
 def _firefox_cookie_path():
     """Путь к cookies.sqlite первого профиля Firefox."""
-    profiles_dir = os.path.join(os.environ.get("APPDATA", ""), "Mozilla", "Firefox", "Profiles")
-    if not os.path.isdir(profiles_dir):
-        return None
-    try:
-        for profile in os.listdir(profiles_dir):
-            path = os.path.join(profiles_dir, profile, "cookies.sqlite")
-            if os.path.isfile(path):
-                return path
-    except OSError:
-        return None
-    return None
+    paths = _firefox_cookie_paths()
+    return paths[0] if paths else None
 
 
 def _browser_cookies_available(name):
     if name == "firefox":
-        path = _firefox_cookie_path()
-        return bool(path and _is_file_readable(path))
-    path = _BROWSER_COOKIE_PATHS.get(name)
-    return bool(path and os.path.isfile(path) and _is_file_readable(path))
+        return any(_is_file_readable(path) for path in _firefox_cookie_paths())
+    return any(os.path.isfile(path) and _is_file_readable(path) for path in _chromium_cookie_paths(name))
 
 
 _COOKIE_DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$")
@@ -1384,6 +1448,10 @@ def _reveal_path(path):
     try:
         if os.name == "nt":
             subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+            return True
+        if sys.platform == "darwin":
+            opener = shutil.which("open") or "/usr/bin/open"
+            subprocess.Popen([opener, "-R", os.path.normpath(path)])
             return True
         opener = shutil.which("xdg-open")
         if not opener:
