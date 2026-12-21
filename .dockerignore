@@ -9,6 +9,8 @@ __pycache__
 history.json
 cookies.txt
 start_clipdock*
+create_shortcut.cmd
+*.lnk
 README.md
 LICENSE
 docker-compose.yml
