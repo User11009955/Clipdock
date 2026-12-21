@@ -1280,6 +1280,18 @@
       return [...new Set(text.split(/[\s,]+/).map(u => u.trim()).filter(u => u.startsWith('http')))];
     }
 
+    function shouldExpandPlaylist(url) {
+      try {
+        const u = new URL(url);
+        const list = u.searchParams.get('list');
+        if (!list) return false;
+        if (list.startsWith('RD') && u.searchParams.get('v')) return false;
+        return true;
+      } catch {
+        return url.includes('list=');
+      }
+    }
+
     function updateUrlMeta() {
       const urls = parseUrls(document.getElementById('urls').value);
       const el = document.getElementById('urlCount');
@@ -1714,6 +1726,7 @@
       const urls = parseUrls(document.getElementById('urls').value);
       if (!urls.length) return;
 
+      const activeCards = cardData.filter(c => c.jobId && (c.status === 'queued' || c.status === 'downloading'));
       cardData.forEach(c => { if (c._pollIv) clearInterval(c._pollIv); });
 
       const btn = document.getElementById('goBtn');
@@ -1721,12 +1734,16 @@
       btn.disabled = true;
       btn.innerHTML = '<span class="spin"></span>Fetching';
       container.innerHTML = '';
-      cardData = [];
+      cardData = activeCards.map(c => ({ ...c, _pollIv: null }));
+      cardData.forEach((c, idx) => {
+        renderCard(idx);
+        pollCard(idx);
+      });
       updateTrimTimeline();
       updateActiveBadge();
 
       for (let i = 0; i < urls.length; i++) {
-        if (urls[i].includes('list=')) {
+        if (shouldExpandPlaylist(urls[i])) {
           try {
             const res = await fetch('/api/playlist', {
               method: 'POST',
@@ -1945,6 +1962,17 @@
       }
 
       const dlOpts = getDownloadOptions();
+      if (dlOpts.start || dlOpts.end) {
+        const duration = (typeof c.duration === 'number' && c.duration > 0) ? c.duration : trimDuration;
+        const startVal = parseTimestamp(dlOpts.start);
+        const endVal = parseTimestamp(dlOpts.end);
+        const atBeginning = !dlOpts.start || (startVal !== null && startVal <= 0);
+        const atEnd = !dlOpts.end || (endVal !== null && duration > 0 && endVal >= duration - 0.5);
+        if (atBeginning && atEnd) {
+          dlOpts.start = '';
+          dlOpts.end = '';
+        }
+      }
       const sub = (c.subtitles && c.selectedSubIdx >= 0) ? c.subtitles[c.selectedSubIdx] : null;
       if (currentFormat === 'subs') {
         dlOpts.subtitles = true;
@@ -2097,6 +2125,33 @@
       } catch {}
     }
 
+    async function loadActiveJobs() {
+      try {
+        const res = await fetch('/api/jobs');
+        if (!res.ok) return;
+        const data = await res.json();
+        for (const job of data.jobs || []) {
+          if (!job || !job.job_id) continue;
+          if (cardData.some(c => c.jobId === job.job_id)) continue;
+          const idx = cardData.length;
+          cardData.push({
+            url: job.url || '',
+            status: job.status || 'downloading',
+            jobId: job.job_id,
+            title: job.title || 'Downloading...',
+            progress: job.progress || null,
+            formats: [],
+            selectedFormatId: null,
+            subtitles: [],
+            selectedSubIdx: -1,
+          });
+          renderCard(idx);
+          pollCard(idx);
+        }
+        updateActiveBadge();
+      } catch {}
+    }
+
     function revealHistory(id) {
       fetch(`/api/history/reveal/${id}`, { method: 'POST' }).catch(() => {});
     }
@@ -2117,6 +2172,7 @@
 
     syncSubControls();
     updateUrlMeta();
+    loadActiveJobs();
     loadHistory();
   </script>
 </body>

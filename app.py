@@ -5,6 +5,7 @@ import shutil
 import uuid
 import glob
 import hashlib
+import html
 import json
 import re
 import subprocess
@@ -341,6 +342,24 @@ def _cookie_file_for_domain(domain):
     return os.path.join(COOKIE_DIR, f"{digest}.txt")
 
 
+def _cookie_rows_match_domain(lines, domain):
+    for line in lines:
+        raw = line[len("#HttpOnly_"):] if line.startswith("#HttpOnly_") else line
+        parts = raw.split("\t")
+        if len(parts) < 7:
+            continue
+        row_domain = _normalize_cookie_domain(parts[0])
+        if not row_domain:
+            continue
+        if (
+            row_domain == domain
+            or row_domain.endswith("." + domain)
+            or domain.endswith("." + row_domain)
+        ):
+            return True
+    return False
+
+
 def _migrate_cookie_profiles():
     with _settings_lock:
         raw_profiles = APP_SETTINGS.get("cookie_profiles", {})
@@ -528,6 +547,16 @@ def parse_ytdlp_json(stdout):
     raise ValueError("yt-dlp returned no data")
 
 
+def _last_ytdlp_error(stderr):
+    lines = [line.strip() for line in (stderr or "").splitlines() if line.strip()]
+    errors = [line for line in lines if line.startswith("ERROR:")]
+    if errors:
+        return errors[-1]
+    if lines:
+        return lines[-1]
+    return "yt-dlp failed"
+
+
 def _cleanup_job_files(job_id):
     """Удалить недокачанные/временные файлы задачи из downloads/."""
     for path in glob.glob(os.path.join(DOWNLOAD_DIR, f"{job_id}.*")):
@@ -536,6 +565,50 @@ def _cleanup_job_files(job_id):
                 os.remove(path)
         except OSError:
             pass
+
+
+def _remove_file_quiet(path):
+    try:
+        if path and os.path.isfile(path):
+            os.remove(path)
+    except OSError:
+        pass
+
+
+def _cancel_job_download(job_id, job):
+    _cleanup_job_files(job_id)
+    with _jobs_lock:
+        job["status"] = "error"
+        job["error"] = "Download cancelled"
+        job["updated"] = time.time()
+
+
+def _finish_job_result(job_id, job, chosen, final_filename, saved, saved_subtitles, saved_subtitle_paths):
+    with _jobs_lock:
+        if job.get("cancelled"):
+            cancelled = True
+        else:
+            job["saved"] = saved
+            job["file"] = chosen
+            job["filename"] = final_filename
+            job["subtitles"] = saved_subtitles
+            job["subtitle_paths"] = saved_subtitle_paths
+            job["progress"] = {"percent": 100.0, "speed": "", "eta": "", "stage": ""}
+            job["status"] = "done"
+            job["updated"] = time.time()
+            cancelled = False
+    if cancelled:
+        _remove_file_quiet(chosen)
+        for path in saved_subtitle_paths:
+            _remove_file_quiet(path)
+        _cleanup_job_files(job_id)
+        with _jobs_lock:
+            job["status"] = "error"
+            job["error"] = "Download cancelled"
+            job["updated"] = time.time()
+        return False
+    _record_history(job_id, job)
+    return True
 
 
 def _terminate_process(proc):
@@ -650,6 +723,8 @@ def _run_download_cmd(job, args, options=None, is_subs_only=False):
         )
 
     def run_once(cmdline):
+        if job.get("cancelled") or timed_out.is_set():
+            return 1, []
         proc = subprocess.Popen(
             cmdline,
             stdout=subprocess.PIPE,
@@ -746,10 +821,58 @@ def _unique_destination(directory, filename):
     return candidate
 
 
+_WINDOWS_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
+
+def _safe_filename_base(title, limit=100):
+    text = str(title or "")
+    cleaned = "".join(" " if ord(ch) < 32 else ch for ch in text)
+    cleaned = "".join(ch for ch in cleaned if ch not in r'\/:*?"<>|')
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    cleaned = cleaned[:limit].strip(" .")
+    if not cleaned:
+        return ""
+    stem = cleaned.split(".", 1)[0].strip().upper()
+    if stem in _WINDOWS_RESERVED_NAMES:
+        cleaned = "_" + cleaned
+    return cleaned
+
+
+def _parse_timestamp(value):
+    s = (value or "").strip()
+    if not s:
+        return None
+    if re.fullmatch(r"\d+(?:\.\d+)?", s):
+        return float(s)
+    parts = s.split(":")
+    if not 2 <= len(parts) <= 3:
+        return None
+    for idx, part in enumerate(parts):
+        if idx == len(parts) - 1:
+            if not re.fullmatch(r"\d+(?:\.\d+)?", part):
+                return None
+        elif not part.isdigit():
+            return None
+    total = 0.0
+    for part in parts:
+        total = total * 60 + float(part)
+    return total
+
+
 def _build_section(start, end):
     start = (start or "").strip()
     end = (end or "").strip()
     if not start and not end:
+        return None
+    start_val = _parse_timestamp(start) if start else 0.0
+    end_val = _parse_timestamp(end) if end else None
+    if (start and start_val is None) or (end and end_val is None):
+        return None
+    if start_val is not None and start_val <= 0 and end_val is None:
         return None
     return f"*{start or '0'}-{end or 'inf'}"
 
@@ -762,21 +885,34 @@ def _subtitle_to_txt(path):
     except OSError:
         return None
     lines = []
+    recent = []
+    skip_block = False
     for line in raw.splitlines():
         s = line.strip()
-        if not s or s.isdigit() or "-->" in s:
+        if not s:
+            skip_block = False
             continue
-        if s.upper().startswith(("WEBVTT", "NOTE ")):
+        upper = s.upper()
+        if not skip_block and (
+            upper == "NOTE"
+            or upper.startswith(("NOTE ", "NOTE\t"))
+            or upper in ("STYLE", "REGION")
+        ):
+            skip_block = True
             continue
-        if s.startswith(("Kind:", "Language:")):
+        if skip_block or s.isdigit() or "-->" in s:
+            continue
+        if upper.startswith("WEBVTT") or s.startswith(("Kind:", "Language:")):
             continue
         s = re.sub(r"<[^>]+>", "", s)
         s = re.sub(r"\{\\[^}]*\}", "", s)
-        s = s.replace("&nbsp;", " ").strip()
+        s = html.unescape(s).replace("\xa0", " ").strip()
         if not s:
             continue
-        if lines and lines[-1].casefold() == s.casefold():
+        key = s.casefold()
+        if key in recent[-5:]:
             continue
+        recent.append(key)
         lines.append(s)
     txt_path = os.path.splitext(path)[0] + ".txt"
     try:
@@ -903,10 +1039,7 @@ def run_download(job_id, url, format_choice, format_id, options=None):
     try:
         returncode, output, timed_out = _run_download_cmd(job, cmd, options, is_subs_only)
         if job.get("cancelled"):
-            _cleanup_job_files(job_id)
-            job["status"] = "error"
-            job["error"] = "Download cancelled"
-            job["updated"] = time.time()
+            _cancel_job_download(job_id, job)
             return
         if timed_out:
             _cleanup_job_files(job_id)
@@ -956,17 +1089,20 @@ def run_download(job_id, url, format_choice, format_id, options=None):
             chosen = all_subs[0]
             subtitle_files = all_subs[1:]
             ext = os.path.splitext(chosen)[1]
-            title = job.get("title", "").strip()
-            safe_title = "".join(c for c in title if c not in r'\/:*?"<>|').strip(" .")[:100].strip(" .") if title else ""
+            safe_title = _safe_filename_base(job.get("title"))
             rest = os.path.basename(chosen)[len(job_id) + 1:]
             if safe_title:
                 filename = f"{safe_title}.{rest}" if rest else f"{safe_title}{ext}"
             else:
                 filename = os.path.basename(chosen)
 
+            if job.get("cancelled"):
+                _cancel_job_download(job_id, job)
+                return
+
             target_dir = DOWNLOAD_DIR
             final_filename = filename
-            job["saved"] = False
+            saved = False
             save_dir = job.get("save_dir", SAVE_DIR)
             if save_dir:
                 try:
@@ -976,9 +1112,9 @@ def run_download(job_id, url, format_choice, format_id, options=None):
                     chosen = dest
                     final_filename = os.path.basename(dest)
                     target_dir = save_dir
-                    job["saved"] = True
+                    saved = True
                 except OSError:
-                    job["saved"] = False
+                    saved = False
 
             saved_subtitles = []
             saved_subtitle_paths = []
@@ -1008,14 +1144,10 @@ def run_download(job_id, url, format_choice, format_id, options=None):
                 except OSError:
                     pass
 
-            job["status"] = "done"
-            job["file"] = chosen
-            job["filename"] = final_filename
-            job["subtitles"] = saved_subtitles
-            job["subtitle_paths"] = saved_subtitle_paths
-            job["progress"] = {"percent": 100.0, "speed": "", "eta": "", "stage": ""}
-            job["updated"] = time.time()
-            _record_history(job_id, job)
+            _finish_job_result(
+                job_id, job, chosen, final_filename, saved,
+                saved_subtitles, saved_subtitle_paths,
+            )
             return
 
         media_valid = [
@@ -1053,17 +1185,16 @@ def run_download(job_id, url, format_choice, format_id, options=None):
                 subtitle_files = converted_subs
 
         ext = os.path.splitext(chosen)[1]
-        title = job.get("title", "").strip()
-        # Sanitize title for filename
-        if title:
-            safe_title = "".join(c for c in title if c not in r'\/:*?"<>|').strip(" .")[:100].strip(" .")
-            filename = f"{safe_title}{ext}" if safe_title else os.path.basename(chosen)
-        else:
-            filename = os.path.basename(chosen)
+        safe_title = _safe_filename_base(job.get("title"))
+        filename = f"{safe_title}{ext}" if safe_title else os.path.basename(chosen)
+
+        if job.get("cancelled"):
+            _cancel_job_download(job_id, job)
+            return
 
         target_dir = DOWNLOAD_DIR
         final_filename = filename
-        job["saved"] = False
+        saved = False
         save_dir = job.get("save_dir", SAVE_DIR)
         if save_dir:
             try:
@@ -1073,9 +1204,9 @@ def run_download(job_id, url, format_choice, format_id, options=None):
                 chosen = dest
                 final_filename = os.path.basename(dest)
                 target_dir = save_dir
-                job["saved"] = True
+                saved = True
             except OSError:
-                job["saved"] = False
+                saved = False
 
         saved_subtitles = []
         saved_subtitle_paths = []
@@ -1107,14 +1238,11 @@ def run_download(job_id, url, format_choice, format_id, options=None):
             except OSError:
                 pass
 
-        job["status"] = "done"
-        job["file"] = chosen
-        job["filename"] = final_filename
-        job["subtitles"] = saved_subtitles
-        job["subtitle_paths"] = saved_subtitle_paths
-        job["progress"] = {"percent": 100.0, "speed": "", "eta": "", "stage": ""}
-        job["updated"] = time.time()
-        _record_history(job_id, job)
+        _finish_job_result(
+            job_id, job, chosen, final_filename, saved,
+            saved_subtitles, saved_subtitle_paths,
+        )
+        return
     except Exception as e:
         _cleanup_job_files(job_id)
         job["status"] = "error"
@@ -1478,28 +1606,30 @@ def upload_cookie_profile():
     ]
     if not header_ok or not cookie_rows:
         return jsonify({"error": "This does not look like a Netscape cookies.txt export"}), 400
+    if not _cookie_rows_match_domain(cookie_rows, domain):
+        return jsonify({"error": f"No cookies for {domain} were found in this file"}), 400
 
     normalized_content = text.encode("utf-8")
     _clear_info_cache()
-    try:
-        os.makedirs(COOKIE_DIR, exist_ok=True)
-        target = _cookie_file_for_domain(domain)
-        temp = target + "." + uuid.uuid4().hex + ".tmp"
-        with open(temp, "wb") as f:
-            f.write(normalized_content)
-        try:
-            os.chmod(temp, 0o600)
-        except OSError:
-            pass
-    except OSError:
-        try:
-            if "temp" in locals() and os.path.exists(temp):
-                os.remove(temp)
-        except OSError:
-            pass
-        return jsonify({"error": "Could not store the cookies file"}), 500
-
     with _settings_lock:
+        try:
+            os.makedirs(COOKIE_DIR, exist_ok=True)
+            target = _cookie_file_for_domain(domain)
+            temp = target + "." + uuid.uuid4().hex + ".tmp"
+            with open(temp, "wb") as f:
+                f.write(normalized_content)
+            try:
+                os.chmod(temp, 0o600)
+            except OSError:
+                pass
+        except OSError:
+            try:
+                if "temp" in locals() and os.path.exists(temp):
+                    os.remove(temp)
+            except OSError:
+                pass
+            return jsonify({"error": "Could not store the cookies file"}), 500
+
         profiles = APP_SETTINGS.setdefault("cookie_profiles", {})
         had_profile = domain in profiles
         previous_profile = profiles.get(domain)
@@ -1536,17 +1666,17 @@ def delete_cookie_profile(domain):
     if not domain:
         return jsonify({"error": "Invalid website domain"}), 400
     _clear_info_cache()
-    paths = [_cookie_file_for_domain(domain)]
-    if domain == "youtube.com":
-        paths.append(LEGACY_COOKIES_FILE)
-    for path in paths:
-        try:
-            os.remove(path)
-        except FileNotFoundError:
-            pass
-        except OSError:
-            return jsonify({"error": "Could not remove the cookies file"}), 500
     with _settings_lock:
+        paths = [_cookie_file_for_domain(domain)]
+        if domain == "youtube.com":
+            paths.append(LEGACY_COOKIES_FILE)
+        for path in paths:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return jsonify({"error": "Could not remove the cookies file"}), 500
         profiles = APP_SETTINGS.get("cookie_profiles", {})
         if domain in profiles:
             previous_profile = profiles.pop(domain)
@@ -1560,40 +1690,50 @@ def delete_cookie_profile(domain):
 def delete_all_cookie_profiles():
     _clear_info_cache()
     with _settings_lock:
+        failed = False
+        try:
+            if os.path.isdir(COOKIE_DIR):
+                for name in os.listdir(COOKIE_DIR):
+                    path = os.path.join(COOKIE_DIR, name)
+                    if os.path.isfile(path):
+                        try:
+                            os.remove(path)
+                        except FileNotFoundError:
+                            pass
+                        except OSError:
+                            failed = True
+        except OSError:
+            failed = True
+        try:
+            os.remove(LEGACY_COOKIES_FILE)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            failed = True
+        if failed:
+            return jsonify({"error": "Could not remove all cookies files"}), 500
+
         previous_profiles = dict(APP_SETTINGS.get("cookie_profiles", {}))
         APP_SETTINGS["cookie_profiles"] = {}
         if not _write_settings_locked():
             APP_SETTINGS["cookie_profiles"] = previous_profiles
             return jsonify({"error": "Could not save cookie settings"}), 500
-
-    failed = False
-    try:
-        if os.path.isdir(COOKIE_DIR):
-            for name in os.listdir(COOKIE_DIR):
-                path = os.path.join(COOKIE_DIR, name)
-                if os.path.isfile(path):
-                    try:
-                        os.remove(path)
-                    except FileNotFoundError:
-                        pass
-                    except OSError:
-                        failed = True
-    except OSError:
-        failed = True
-    try:
-        os.remove(LEGACY_COOKIES_FILE)
-    except FileNotFoundError:
-        pass
-    except OSError:
-        failed = True
-    if failed:
-        return jsonify({"error": "Could not remove all cookies files"}), 500
     return jsonify(_settings_payload())
 
 
 def _string_field(data, key, default=""):
     value = data.get(key, default)
     return value.strip() if isinstance(value, str) else default
+
+
+def _is_http_url(url):
+    if not isinstance(url, str) or not url:
+        return False
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return parts.scheme.lower() in ("http", "https") and bool(parts.netloc)
 
 
 @app.route("/api/info", methods=["POST"])
@@ -1604,6 +1744,8 @@ def get_info():
     url = _string_field(data, "url")
     if not url:
         return jsonify({"error": "No URL provided"}), 400
+    if not _is_http_url(url):
+        return jsonify({"error": "URL must start with http:// or https://"}), 400
 
     cached = _cache_get(url)
     if cached is not None:
@@ -1613,7 +1755,7 @@ def get_info():
     try:
         result = _run_ytdlp(cmd, timeout=60, url=url)
         if result.returncode != 0:
-            return jsonify({"error": result.stderr.strip().split("\n")[-1]}), 400
+            return jsonify({"error": _last_ytdlp_error(result.stderr)}), 400
 
         info = parse_ytdlp_json(result.stdout)
 
@@ -1662,16 +1804,26 @@ def get_playlist_info():
     url = _string_field(data, "url")
     if not url:
         return jsonify({"error": "No URL provided"}), 400
+    if not _is_http_url(url):
+        return jsonify({"error": "URL must start with http:// or https://"}), 400
 
     cmd = ["--flat-playlist", "-J", "--", url]
     try:
         result = _run_ytdlp(cmd, timeout=60, url=url)
         if result.returncode != 0:
-            return jsonify({"error": result.stderr.strip().split("\n")[-1]}), 400
+            return jsonify({"error": _last_ytdlp_error(result.stderr)}), 400
 
         info = json.loads(result.stdout)
-        entries = info.get("entries", [])
-        urls = [entry.get("url") for entry in entries if entry.get("url")]
+        entries = info.get("entries") or []
+        urls = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            candidate = entry.get("webpage_url") or entry.get("url")
+            if _is_http_url(candidate):
+                urls.append(candidate)
+            if len(urls) >= 100:
+                break
         return jsonify({"urls": urls})
     except subprocess.TimeoutExpired:
         return jsonify({"error": "Timed out fetching playlist info"}), 400
@@ -1704,6 +1856,16 @@ def start_download():
 
     if not url:
         return jsonify({"error": "No URL provided"}), 400
+    if not _is_http_url(url):
+        return jsonify({"error": "URL must start with http:// or https://"}), 400
+    start_value = _parse_timestamp(options["start"]) if options["start"] else None
+    end_value = _parse_timestamp(options["end"]) if options["end"] else None
+    if options["start"] and start_value is None:
+        return jsonify({"error": "Invalid trim start time"}), 400
+    if options["end"] and end_value is None:
+        return jsonify({"error": "Invalid trim end time"}), 400
+    if start_value is not None and end_value is not None and start_value >= end_value:
+        return jsonify({"error": "Trim start must be before trim end"}), 400
 
     with _settings_lock:
         save_dir = SAVE_DIR
@@ -1730,6 +1892,30 @@ def start_download():
 
     download_executor.submit(run_download, job_id, url, format_choice, format_id, options)
     return jsonify({"job_id": job_id})
+
+
+@app.route("/api/jobs")
+def list_active_jobs():
+    with _jobs_lock:
+        records = sorted(
+            (
+                (job.get("created", 0), job_id, job)
+                for job_id, job in jobs.items()
+                if job.get("status") in ("queued", "downloading")
+            ),
+            key=lambda item: item[0],
+        )
+        active = [
+            {
+                "job_id": job_id,
+                "status": job.get("status"),
+                "url": job.get("url", ""),
+                "title": job.get("title", ""),
+                "progress": job.get("progress") or {"percent": None, "speed": "", "eta": ""},
+            }
+            for _, job_id, job in records
+        ]
+    return jsonify({"jobs": active})
 
 
 @app.route("/api/status/<job_id>")

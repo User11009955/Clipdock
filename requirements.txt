@@ -1,5 +1,5 @@
 flask
 yt-dlp
 yt-dlp-ejs
-waitress
+waitress>=3,<4
 mutagen
