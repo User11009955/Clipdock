@@ -52,6 +52,15 @@ def _track_request_start():
         if sfs and sfs not in ("same-origin", "none"):
             g._clipdock_lifecycle_tracked = False
             return jsonify({"error": "Cross-site requests are not allowed"}), 403
+        origin = (request.headers.get("Origin") or "").strip()
+        if origin:
+            try:
+                origin_host = (urlsplit(origin).netloc or "").lower()
+            except ValueError:
+                origin_host = ""
+            if not origin_host or origin_host != (request.host or "").lower():
+                g._clipdock_lifecycle_tracked = False
+                return jsonify({"error": "Cross-site requests are not allowed"}), 403
     with _lifecycle_lock:
         if _shutdown_requested.is_set() and request.path != "/api/health":
             g._clipdock_lifecycle_tracked = False
@@ -139,7 +148,7 @@ DENO_PATH = _find_deno()
 
 # Куда сразу перемещать готовые файлы (пусто — скачивание через браузер, как раньше)
 _configured_save_dir = APP_SETTINGS.get("save_dir", os.environ.get("CLIPDOCK_SAVE_DIR", ""))
-SAVE_DIR = _configured_save_dir.strip() if isinstance(_configured_save_dir, str) else ""
+SAVE_DIR = "" if IN_DOCKER else (_configured_save_dir.strip() if isinstance(_configured_save_dir, str) else "")
 PROXY = os.environ.get("CLIPDOCK_PROXY", "").strip()
 # Когда использовать cookies: "fallback" (сначала без них, с ними только при bot-wall),
 # "off" (никогда), "always" (сначала с ними, без них — только если cookies не читаются)
@@ -334,7 +343,12 @@ def _normalize_cookie_domain(value):
         return None
     if ".." in value or any(not part or len(part) > 63 for part in value.split(".")):
         return None
-    return _COOKIE_DOMAIN_ALIASES.get(value, value)
+    for alias, canonical in sorted(_COOKIE_DOMAIN_ALIASES.items(), key=lambda item: len(item[0]), reverse=True):
+        if value == alias:
+            return canonical
+        if value.endswith("." + alias):
+            return value[:-len(alias)] + canonical
+    return value
 
 
 def _cookie_file_for_domain(domain):
@@ -396,16 +410,9 @@ def _cookie_domain_for_url(url):
         raw_host = urlsplit(url).hostname or ""
     except ValueError:
         return None
-    host = _ascii_hostname(raw_host)
+    host = _normalize_cookie_domain(raw_host)
     if not host:
         return None
-    for alias, canonical in _COOKIE_DOMAIN_ALIASES.items():
-        if host == alias:
-            host = canonical
-            break
-        if host.endswith("." + alias):
-            host = host[:-len(alias)] + canonical
-            break
     if host == "youtube.com" or host.endswith(".youtube.com"):
         return "youtube.com"
     with _settings_lock:
@@ -575,12 +582,16 @@ def _remove_file_quiet(path):
         pass
 
 
-def _cancel_job_download(job_id, job):
+def _fail_job(job_id, job, error):
     _cleanup_job_files(job_id)
     with _jobs_lock:
+        job["error"] = error
         job["status"] = "error"
-        job["error"] = "Download cancelled"
         job["updated"] = time.time()
+
+
+def _cancel_job_download(job_id, job):
+    _fail_job(job_id, job, "Download cancelled")
 
 
 def _finish_job_result(job_id, job, chosen, final_filename, saved, saved_subtitles, saved_subtitle_paths):
@@ -603,8 +614,8 @@ def _finish_job_result(job_id, job, chosen, final_filename, saved, saved_subtitl
             _remove_file_quiet(path)
         _cleanup_job_files(job_id)
         with _jobs_lock:
-            job["status"] = "error"
             job["error"] = "Download cancelled"
+            job["status"] = "error"
             job["updated"] = time.time()
         return False
     _record_history(job_id, job)
@@ -910,9 +921,11 @@ def _subtitle_to_txt(path):
         if not s:
             continue
         key = s.casefold()
-        if key in recent[-5:]:
+        if key in recent[-2:]:
             continue
         recent.append(key)
+        if len(recent) > 2:
+            recent = recent[-2:]
         lines.append(s)
     txt_path = os.path.splitext(path)[0] + ".txt"
     try:
@@ -936,8 +949,8 @@ def run_download(job_id, url, format_choice, format_id, options=None):
         return
     with _jobs_lock:
         if job.get("cancelled"):
-            job["status"] = "error"
             job["error"] = "Download cancelled"
+            job["status"] = "error"
             job["updated"] = time.time()
             return
         job["status"] = "downloading"
@@ -1042,10 +1055,7 @@ def run_download(job_id, url, format_choice, format_id, options=None):
             _cancel_job_download(job_id, job)
             return
         if timed_out:
-            _cleanup_job_files(job_id)
-            job["status"] = "error"
-            job["error"] = "Download timed out"
-            job["updated"] = time.time()
+            _fail_job(job_id, job, "Download timed out")
             return
         if returncode != 0:
             only_sub_errors = bool(
@@ -1054,11 +1064,7 @@ def run_download(job_id, url, format_choice, format_id, options=None):
                 and _is_only_subtitle_error(output)
             )
             if not only_sub_errors:
-                _cleanup_job_files(job_id)
-                all_lines = [line.strip() for line in output if line.strip()]
-                job["status"] = "error"
-                job["error"] = all_lines[-1] if all_lines else "Download failed"
-                job["updated"] = time.time()
+                _fail_job(job_id, job, _last_ytdlp_error("\n".join(output)))
                 return
 
         files = glob.glob(os.path.join(DOWNLOAD_DIR, f"{job_id}.*"))
@@ -1072,11 +1078,9 @@ def run_download(job_id, url, format_choice, format_id, options=None):
         if is_subs_only:
             sub_valid = [f for f in valid if os.path.splitext(f)[1].lower() in _SUBTITLE_EXTS]
             if not sub_valid:
-                _cleanup_job_files(job_id)
-                err_lines = [line.strip() for line in output if line.strip().startswith("ERROR:")]
-                job["status"] = "error"
-                job["error"] = err_lines[-1] if err_lines else "No subtitles were downloaded"
-                job["updated"] = time.time()
+                has_error = any(line.strip().startswith("ERROR:") for line in output)
+                error = _last_ytdlp_error("\n".join(output)) if has_error else "No subtitles were downloaded"
+                _fail_job(job_id, job, error)
                 return
 
             all_subs = list(sub_valid)
@@ -1155,11 +1159,9 @@ def run_download(job_id, url, format_choice, format_id, options=None):
             if os.path.splitext(f)[1].lower() not in _SUBTITLE_EXTS
         ]
         if not media_valid:
-            _cleanup_job_files(job_id)
-            err_lines = [line.strip() for line in output if line.strip().startswith("ERROR:")]
-            job["status"] = "error"
-            job["error"] = err_lines[-1] if err_lines else "Download completed but no media file was found"
-            job["updated"] = time.time()
+            has_error = any(line.strip().startswith("ERROR:") for line in output)
+            error = _last_ytdlp_error("\n".join(output)) if has_error else "Download completed but no media file was found"
+            _fail_job(job_id, job, error)
             return
 
         if format_choice == "audio":
@@ -1244,10 +1246,7 @@ def run_download(job_id, url, format_choice, format_id, options=None):
         )
         return
     except Exception as e:
-        _cleanup_job_files(job_id)
-        job["status"] = "error"
-        job["error"] = str(e)
-        job["updated"] = time.time()
+        _fail_job(job_id, job, str(e))
 
 
 def _cleanup_once():
@@ -1526,7 +1525,7 @@ def update_settings():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({"error": "Settings must be sent as a JSON object"}), 400
-    raw_save_dir = data.get("save_dir", SAVE_DIR)
+    raw_save_dir = "" if IN_DOCKER else data.get("save_dir", SAVE_DIR)
     if not isinstance(raw_save_dir, str) or len(raw_save_dir) > 1024:
         return jsonify({"error": "Invalid save folder"}), 400
     save_dir = os.path.expanduser(os.path.expandvars(raw_save_dir.strip()))
@@ -1610,7 +1609,6 @@ def upload_cookie_profile():
         return jsonify({"error": f"No cookies for {domain} were found in this file"}), 400
 
     normalized_content = text.encode("utf-8")
-    _clear_info_cache()
     with _settings_lock:
         try:
             os.makedirs(COOKIE_DIR, exist_ok=True)
@@ -1657,6 +1655,7 @@ def upload_cookie_profile():
             except OSError:
                 pass
             return jsonify({"error": "Could not store the cookies file"}), 500
+        _clear_info_cache()
     return jsonify(_settings_payload())
 
 
@@ -1665,7 +1664,6 @@ def delete_cookie_profile(domain):
     domain = _normalize_cookie_domain(domain)
     if not domain:
         return jsonify({"error": "Invalid website domain"}), 400
-    _clear_info_cache()
     with _settings_lock:
         paths = [_cookie_file_for_domain(domain)]
         if domain == "youtube.com":
@@ -1683,12 +1681,12 @@ def delete_cookie_profile(domain):
             if not _write_settings_locked():
                 profiles[domain] = previous_profile
                 return jsonify({"error": "Could not save cookie settings"}), 500
+        _clear_info_cache()
     return jsonify(_settings_payload())
 
 
 @app.route("/api/settings/cookies", methods=["DELETE"])
 def delete_all_cookie_profiles():
-    _clear_info_cache()
     with _settings_lock:
         failed = False
         try:
@@ -1718,6 +1716,7 @@ def delete_all_cookie_profiles():
         if not _write_settings_locked():
             APP_SETTINGS["cookie_profiles"] = previous_profiles
             return jsonify({"error": "Could not save cookie settings"}), 500
+        _clear_info_cache()
     return jsonify(_settings_payload())
 
 
@@ -1807,7 +1806,7 @@ def get_playlist_info():
     if not _is_http_url(url):
         return jsonify({"error": "URL must start with http:// or https://"}), 400
 
-    cmd = ["--flat-playlist", "-J", "--", url]
+    cmd = ["--flat-playlist", "--playlist-end", "100", "-J", "--", url]
     try:
         result = _run_ytdlp(cmd, timeout=60, url=url)
         if result.returncode != 0:
@@ -1864,6 +1863,8 @@ def start_download():
         return jsonify({"error": "Invalid trim start time"}), 400
     if options["end"] and end_value is None:
         return jsonify({"error": "Invalid trim end time"}), 400
+    if end_value is not None and end_value <= 0:
+        return jsonify({"error": "Trim end must be greater than zero"}), 400
     if start_value is not None and end_value is not None and start_value >= end_value:
         return jsonify({"error": "Trim start must be before trim end"}), 400
 

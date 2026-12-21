@@ -41,10 +41,22 @@ function Get-ClipDockStatus {
 }
 
 function Open-ClipDock {
-    if ($env:CLIPDOCK_BROWSER) {
-        Start-Process -FilePath $env:CLIPDOCK_BROWSER -ArgumentList $appUrl
-    } else {
-        Start-Process -FilePath $appUrl
+    $browser = $env:CLIPDOCK_BROWSER
+    if ($browser) {
+        try {
+            Start-Process -FilePath $browser -ArgumentList $appUrl -ErrorAction Stop
+        } catch {
+            Write-LauncherLog "Could not open CLIPDOCK_BROWSER '$browser': $($_.Exception.Message). Using default browser."
+            $browser = ''
+        }
+    }
+    if (-not $browser) {
+        try {
+            Start-Process -FilePath $appUrl -ErrorAction Stop
+        } catch {
+            Write-LauncherLog "Could not open default browser: $($_.Exception.Message)"
+            return
+        }
     }
     Write-LauncherLog 'Opened ClipDock in the browser.'
 }

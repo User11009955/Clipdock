@@ -36,7 +36,7 @@ exit /b %errorlevel%
 :check_ytdlp
 set "UPDATE_STAMP=%CLIPDOCK_LOG_DIR%\last_update"
 if exist "%UPDATE_STAMP%" (
-  powershell -NoProfile -Command "try { if (((Get-Date) - (Get-Item -LiteralPath '%UPDATE_STAMP%').LastWriteTime).TotalHours -lt 24) { exit 0 } } catch {}; exit 1" >nul 2>nul
+  powershell -NoProfile -Command "try { if (((Get-Date) - (Get-Item -LiteralPath $env:UPDATE_STAMP).LastWriteTime).TotalHours -lt 24) { exit 0 } } catch {}; exit 1" >nul 2>nul
   if not errorlevel 1 (
     echo yt-dlp update check skipped; already checked within 24 hours.
     exit /b 0
@@ -48,8 +48,8 @@ if errorlevel 1 (
   echo [WARN] Failed to update yt-dlp packages. Continuing startup.
 ) else (
   echo yt-dlp and yt-dlp-ejs update check completed.
+  type nul > "%UPDATE_STAMP%"
 )
-type nul > "%UPDATE_STAMP%"
 exit /b 0
 
 :create_venv
