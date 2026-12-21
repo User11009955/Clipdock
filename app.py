@@ -4,14 +4,17 @@ import time
 import shutil
 import uuid
 import glob
+import hashlib
 import json
 import re
 import subprocess
 import threading
+from urllib.parse import urlsplit
 from concurrent.futures import ThreadPoolExecutor
-from flask import Flask, request, jsonify, send_file, render_template
+from flask import Flask, request, jsonify, send_file, render_template, g
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024 + 64 * 1024
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DOWNLOAD_DIR = os.path.join(BASE_DIR, "downloads")
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
@@ -21,14 +24,121 @@ _jobs_lock = threading.Lock()
 _info_cache = {}
 _info_cache_lock = threading.Lock()
 
+def _env_seconds(name, default, minimum=1, maximum=3600):
+    try:
+        value = float(os.environ.get(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+    return min(maximum, max(minimum, value))
+
+
+TAB_HEARTBEAT_TTL = _env_seconds("CLIPDOCK_TAB_HEARTBEAT_TTL", 180, 60, 3600)
+IDLE_SHUTDOWN_DELAY = _env_seconds("CLIPDOCK_IDLE_SHUTDOWN_DELAY", 90, 15, 3600)
+_TAB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+_lifecycle_lock = threading.Lock()
+_active_tabs = {}
+_active_requests = 0
+_active_file_transfers = 0
+_idle_since = None
+_shutdown_requested = threading.Event()
+
+
+@app.before_request
+def _track_request_start():
+    global _active_requests, _idle_since
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        sfs = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sfs and sfs not in ("same-origin", "none"):
+            g._clipdock_lifecycle_tracked = False
+            return jsonify({"error": "Cross-site requests are not allowed"}), 403
+    with _lifecycle_lock:
+        if _shutdown_requested.is_set() and request.path != "/api/health":
+            g._clipdock_lifecycle_tracked = False
+            return jsonify({"error": "ClipDock is shutting down"}), 503
+        _active_requests += 1
+        _idle_since = None
+        g._clipdock_lifecycle_tracked = True
+
+
+@app.teardown_request
+def _track_request_end(_error=None):
+    global _active_requests
+    if not getattr(g, "_clipdock_lifecycle_tracked", False):
+        return
+    with _lifecycle_lock:
+        _active_requests = max(0, _active_requests - 1)
+
+
 # Путь к файлу cookies в формате Netscape (экспорт из браузера)
-COOKIES_FILE = os.environ.get("CLIPDOCK_COOKIES_FILE") or os.path.join(BASE_DIR, "cookies.txt")
+COOKIES_FILE = os.environ.get("CLIPDOCK_COOKIES_FILE", "").strip()
+LEGACY_COOKIES_FILE = os.path.join(BASE_DIR, "cookies.txt")
+
+if os.environ.get("LOCALAPPDATA"):
+    APP_DATA_DIR = os.path.join(os.environ["LOCALAPPDATA"], "ClipDock")
+else:
+    APP_DATA_DIR = os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+        "clipdock",
+    )
+COOKIE_DIR = os.path.join(APP_DATA_DIR, "cookies")
+SETTINGS_FILE = os.path.join(APP_DATA_DIR, "settings.json")
+os.makedirs(APP_DATA_DIR, exist_ok=True)
+
+_settings_lock = threading.RLock()
+
+
+def _read_settings():
+    try:
+        with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def _write_settings_locked():
+    try:
+        tmp = SETTINGS_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(APP_SETTINGS, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, SETTINGS_FILE)
+        return True
+    except OSError:
+        return False
+
+
+def _bounded_int(value, default, minimum, maximum):
+    try:
+        return max(minimum, min(maximum, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+APP_SETTINGS = _read_settings()
+if not isinstance(APP_SETTINGS.get("cookie_profiles"), dict):
+    APP_SETTINGS["cookie_profiles"] = {}
+
+IN_DOCKER = os.environ.get("CLIPDOCK_IN_DOCKER", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _find_deno():
+    for candidate in (
+        os.path.join(BASE_DIR, "bin", "deno.exe"),
+        os.path.join(BASE_DIR, "bin", "deno"),
+    ):
+        if os.path.isfile(candidate):
+            return candidate
+    return shutil.which("deno") or ""
+
 
 # JS-рантайм для решения YouTube-челленджей (yt-dlp-ejs)
-DENO_PATH = os.path.join(BASE_DIR, "bin", "deno.exe")
+DENO_PATH = _find_deno()
 
 # Куда сразу перемещать готовые файлы (пусто — скачивание через браузер, как раньше)
-SAVE_DIR = os.environ.get("CLIPDOCK_SAVE_DIR", "").strip()
+_configured_save_dir = APP_SETTINGS.get("save_dir", os.environ.get("CLIPDOCK_SAVE_DIR", ""))
+SAVE_DIR = _configured_save_dir.strip() if isinstance(_configured_save_dir, str) else ""
 PROXY = os.environ.get("CLIPDOCK_PROXY", "").strip()
 # Когда использовать cookies: "fallback" (сначала без них, с ними только при bot-wall),
 # "off" (никогда), "always" (сначала с ними, без них — только если cookies не читаются)
@@ -36,14 +146,18 @@ COOKIE_MODE = os.environ.get("CLIPDOCK_COOKIE_MODE", "fallback").strip().lower()
 # Необязательный список player_client для yt-dlp, например "visionos,ios_producer"
 YOUTUBE_CLIENTS = os.environ.get("CLIPDOCK_YOUTUBE_CLIENTS", "").strip()
 INFO_CACHE_TTL = int(os.environ.get("CLIPDOCK_INFO_CACHE_TTL", "300"))
-HISTORY_FILE = os.path.join(BASE_DIR, "history.json")
+HISTORY_FILE = os.path.join(APP_DATA_DIR, "history.json")
+LEGACY_HISTORY_FILE = os.path.join(BASE_DIR, "history.json")
 HISTORY_LIMIT = 100
 
 # Настройки скорости загрузки (можно переопределить переменными окружения)
 CONCURRENT_FRAGMENTS = os.environ.get("CLIPDOCK_CONCURRENT_FRAGMENTS", "8")
 HTTP_CHUNK_SIZE = os.environ.get("CLIPDOCK_HTTP_CHUNK_SIZE", "10M")
 DOWNLOAD_TIMEOUT = int(os.environ.get("CLIPDOCK_DOWNLOAD_TIMEOUT", str(24 * 3600)))
-DOWNLOAD_RETRIES = int(os.environ.get("CLIPDOCK_DOWNLOAD_RETRIES", "2"))
+DOWNLOAD_RETRIES = _bounded_int(
+    APP_SETTINGS.get("download_retries", os.environ.get("CLIPDOCK_DOWNLOAD_RETRIES", "3")),
+    3, 0, 10,
+)
 MAX_WORKERS = int(os.environ.get("CLIPDOCK_MAX_WORKERS", "4"))
 CLEANUP_MAX_AGE = int(os.environ.get("CLIPDOCK_CLEANUP_MAX_AGE", str(3600)))
 CLEANUP_INTERVAL = int(os.environ.get("CLIPDOCK_CLEANUP_INTERVAL", "600"))
@@ -63,6 +177,16 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _SUBTITLE_EXTS = (".srt", ".vtt", ".ass", ".ssa", ".lrc")
 
 
+def _migrate_legacy_history():
+    if not os.path.isfile(LEGACY_HISTORY_FILE) or os.path.exists(HISTORY_FILE):
+        return
+    try:
+        os.makedirs(APP_DATA_DIR, exist_ok=True)
+        shutil.copy2(LEGACY_HISTORY_FILE, HISTORY_FILE)
+    except OSError:
+        pass
+
+
 def _load_history():
     try:
         with open(HISTORY_FILE, "r", encoding="utf-8") as f:
@@ -74,6 +198,7 @@ def _load_history():
     return []
 
 
+_migrate_legacy_history()
 HISTORY = _load_history()
 _history_lock = threading.Lock()
 
@@ -138,6 +263,11 @@ def _cache_set(url, data):
         _info_cache[url] = (now, data)
 
 
+def _clear_info_cache():
+    with _info_cache_lock:
+        _info_cache.clear()
+
+
 def _is_file_readable(path):
     try:
         with open(path, "rb"):
@@ -169,10 +299,131 @@ def _browser_cookies_available(name):
     return bool(path and os.path.isfile(path) and _is_file_readable(path))
 
 
-def _cookie_args():
-    """Аргументы yt-dlp для передачи cookies."""
-    if os.path.isfile(COOKIES_FILE):
+_COOKIE_DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$")
+_COOKIE_DOMAIN_ALIASES = {
+    "youtu.be": "youtube.com",
+    "youtube-nocookie.com": "youtube.com",
+    "twitter.com": "x.com",
+    "redd.it": "reddit.com",
+}
+
+
+def _ascii_hostname(value):
+    value = (value or "").strip().lower().rstrip(".")
+    if not value:
+        return ""
+    try:
+        return value.encode("idna").decode("ascii")
+    except UnicodeError:
+        return ""
+
+
+def _normalize_cookie_domain(value):
+    value = (value or "").strip().lower()
+    if "://" in value:
+        try:
+            value = urlsplit(value).hostname or ""
+        except ValueError:
+            return None
+    value = value.strip().strip(".")
+    if value.startswith("www."):
+        value = value[4:]
+    value = _ascii_hostname(value)
+    if len(value) > 253 or "." not in value or not _COOKIE_DOMAIN_RE.fullmatch(value):
+        return None
+    if ".." in value or any(not part or len(part) > 63 for part in value.split(".")):
+        return None
+    return _COOKIE_DOMAIN_ALIASES.get(value, value)
+
+
+def _cookie_file_for_domain(domain):
+    digest = hashlib.sha256(domain.encode("utf-8")).hexdigest()
+    return os.path.join(COOKIE_DIR, f"{digest}.txt")
+
+
+def _migrate_cookie_profiles():
+    with _settings_lock:
+        raw_profiles = APP_SETTINGS.get("cookie_profiles", {})
+        raw_is_dict = isinstance(raw_profiles, dict)
+        if not raw_is_dict:
+            raw_profiles = {}
+        normalized = {}
+        changed = not raw_is_dict
+        for raw_domain in list(raw_profiles):
+            domain = _normalize_cookie_domain(raw_domain)
+            if not domain:
+                changed = True
+                continue
+            if domain != raw_domain:
+                changed = True
+                old_path = _cookie_file_for_domain(raw_domain)
+                new_path = _cookie_file_for_domain(domain)
+                if os.path.isfile(old_path) and not os.path.exists(new_path):
+                    try:
+                        os.replace(old_path, new_path)
+                    except OSError:
+                        pass
+            normalized[domain] = True
+        if changed or normalized != raw_profiles:
+            APP_SETTINGS["cookie_profiles"] = normalized
+            _write_settings_locked()
+
+
+_migrate_cookie_profiles()
+
+
+def _cookie_domain_for_url(url):
+    try:
+        raw_host = urlsplit(url).hostname or ""
+    except ValueError:
+        return None
+    host = _ascii_hostname(raw_host)
+    if not host:
+        return None
+    for alias, canonical in _COOKIE_DOMAIN_ALIASES.items():
+        if host == alias:
+            host = canonical
+            break
+        if host.endswith("." + alias):
+            host = host[:-len(alias)] + canonical
+            break
+    if host == "youtube.com" or host.endswith(".youtube.com"):
+        return "youtube.com"
+    with _settings_lock:
+        profiles = []
+        for raw_domain in APP_SETTINGS.get("cookie_profiles", {}):
+            domain = _normalize_cookie_domain(raw_domain)
+            if domain:
+                profiles.append(domain)
+    matches = [
+        domain for domain in profiles
+        if host == domain or host.endswith("." + domain)
+    ]
+    return max(matches, key=len) if matches else None
+
+
+def _cookie_args(url=None):
+    """Вернуть cookies только для подходящего сайта, затем legacy/browser fallback."""
+    domain = _cookie_domain_for_url(url or "")
+    if domain:
+        with _settings_lock:
+            profile_configured = domain in APP_SETTINGS.get("cookie_profiles", {})
+        profile_path = _cookie_file_for_domain(domain)
+        if profile_configured and os.path.isfile(profile_path):
+            return ["--cookies", profile_path]
+
+    # Поддержка ранее заданного глобального файла из переменной окружения.
+    if COOKIES_FILE and os.path.isfile(COOKIES_FILE):
         return ["--cookies", COOKIES_FILE]
+
+    # Старый cookies.txt используется только для YouTube, а не для сторонних сайтов.
+    if domain == "youtube.com" and os.path.isfile(LEGACY_COOKIES_FILE):
+        return ["--cookies", LEGACY_COOKIES_FILE]
+
+    with _settings_lock:
+        use_browser_cookies = APP_SETTINGS.get("use_browser_cookies", True)
+    if not use_browser_cookies:
+        return []
 
     configured = os.environ.get("CLIPDOCK_COOKIES_BROWSER", "").strip().lower()
     browsers = [configured] if configured else ["brave", "edge", "chrome", "chromium", "firefox"]
@@ -185,7 +436,7 @@ def _cookie_args():
 
 def _ytdlp_base():
     base = [sys.executable, "-u", "-m", "yt_dlp"]
-    if os.path.isfile(DENO_PATH):
+    if DENO_PATH and os.path.isfile(DENO_PATH):
         base += ["--js-runtimes", f"deno:{DENO_PATH}"]
     if PROXY:
         base += ["--proxy", PROXY]
@@ -208,6 +459,13 @@ _NEEDS_COOKIES_MARKERS = (
     "sign in to confirm",
     "not a bot",
     "login_required",
+    "login required",
+    "login details are needed",
+    "requires authentication",
+    "registered users",
+    "confirm your age",
+    "age-restricted",
+    "use --cookies",
     "protect our community",
     "requested format is not available",
     "no video formats found",
@@ -224,9 +482,9 @@ def _needs_cookies(err):
     return any(marker in err for marker in _NEEDS_COOKIES_MARKERS)
 
 
-def _cookie_plan():
+def _cookie_plan(url=None):
     """Список попыток (use_cookies, cookie_args) согласно CLIPDOCK_COOKIE_MODE."""
-    cookies = _cookie_args()
+    cookies = _cookie_args(url)
     if not cookies or COOKIE_MODE in ("off", "never", "no", "none"):
         return [(False, [])]
     if COOKIE_MODE in ("always", "only", "on"):
@@ -234,10 +492,10 @@ def _cookie_plan():
     return [(False, []), (True, cookies)]
 
 
-def _run_ytdlp(args, timeout):
+def _run_ytdlp(args, timeout, url=None):
     """Запуск yt-dlp из venv без cookies, с ними — только если YouTube потребовал вход."""
     base = _ytdlp_base()
-    plan = _cookie_plan()
+    plan = _cookie_plan(url)
     last = None
     for idx, (use_cookies, cookies) in enumerate(plan):
         result = subprocess.run(base + cookies + args, capture_output=True, text=True, timeout=timeout)
@@ -351,9 +609,45 @@ def _is_transient_download_error(output):
     return any(marker in err for marker in markers)
 
 
-def _run_download_cmd(job, args):
+_MEDIA_EXTS = {
+    ".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".ts", ".3gp", ".m4v",
+    ".m4a", ".mp3", ".opus", ".ogg", ".aac", ".wav", ".flac",
+}
+
+
+def _is_only_subtitle_error(output):
+    error_lines = [line.strip() for line in output if line.strip().startswith("ERROR:")]
+    return bool(error_lines) and all("subtitle" in line.lower() for line in error_lines)
+
+
+def _has_ready_media_file(job_id):
+    if not job_id:
+        return False
+    for path in glob.glob(os.path.join(DOWNLOAD_DIR, f"{job_id}.*")):
+        base = os.path.basename(path)
+        if (
+            os.path.isfile(path)
+            and ".part" not in base
+            and not base.endswith(".ytdl")
+            and os.path.splitext(base)[1].lower() in _MEDIA_EXTS
+        ):
+            return True
+    return False
+
+
+def _run_download_cmd(job, args, options=None, is_subs_only=False):
     """Запустить yt-dlp с чтением прогресса; вернуть (returncode, output, timed_out)."""
+    options = options or {}
+    subtitles_enabled = bool(options.get("subtitles")) and not is_subs_only
     timed_out = threading.Event()
+
+    def subtitle_only_failure(code, output):
+        return (
+            subtitles_enabled
+            and code != 0
+            and _is_only_subtitle_error(output)
+            and _has_ready_media_file(job.get("id"))
+        )
 
     def run_once(cmdline):
         proc = subprocess.Popen(
@@ -395,11 +689,17 @@ def _run_download_cmd(job, args):
         return proc.returncode, lines
 
     def cookie_attempts():
-        plan = _cookie_plan()
+        plan = _cookie_plan(job.get("url"))
         code, output = 1, []
         for idx, (use_cookies, cookies) in enumerate(plan):
             code, output = run_once(_ytdlp_base() + cookies + args)
-            if code == 0 or job.get("cancelled") or timed_out.is_set() or idx == len(plan) - 1:
+            if (
+                code == 0
+                or job.get("cancelled")
+                or timed_out.is_set()
+                or subtitle_only_failure(code, output)
+                or idx == len(plan) - 1
+            ):
                 break
             err = "\n".join(output).lower()
             next_uses_cookies = plan[idx + 1][0]
@@ -411,11 +711,17 @@ def _run_download_cmd(job, args):
         return code, output
 
     code, output = 1, []
-    for attempt in range(DOWNLOAD_RETRIES + 1):
+    retries = _bounded_int(job.get("download_retries", DOWNLOAD_RETRIES), DOWNLOAD_RETRIES, 0, 10)
+    for attempt in range(retries + 1):
         code, output = cookie_attempts()
-        if code == 0 or job.get("cancelled") or timed_out.is_set():
+        if (
+            code == 0
+            or job.get("cancelled")
+            or timed_out.is_set()
+            or subtitle_only_failure(code, output)
+        ):
             break
-        if attempt < DOWNLOAD_RETRIES and _is_transient_download_error(output):
+        if attempt < retries and _is_transient_download_error(output):
             # Свежий запуск yt-dlp получает новые подписанные ссылки — помогает при случайных 403/429/5xx
             if job.get("id"):
                 _cleanup_job_files(job["id"])
@@ -595,7 +901,7 @@ def run_download(job_id, url, format_choice, format_id, options=None):
     cmd += ["-o", out_template, "--", url]
 
     try:
-        returncode, output, timed_out = _run_download_cmd(job, cmd)
+        returncode, output, timed_out = _run_download_cmd(job, cmd, options, is_subs_only)
         if job.get("cancelled"):
             _cleanup_job_files(job_id)
             job["status"] = "error"
@@ -609,12 +915,10 @@ def run_download(job_id, url, format_choice, format_id, options=None):
             job["updated"] = time.time()
             return
         if returncode != 0:
-            error_lines = [line.strip() for line in output if line.strip().startswith("ERROR:")]
             only_sub_errors = bool(
                 options.get("subtitles")
                 and not is_subs_only
-                and error_lines
-                and all("subtitle" in line.lower() for line in error_lines)
+                and _is_only_subtitle_error(output)
             )
             if not only_sub_errors:
                 _cleanup_job_files(job_id)
@@ -663,14 +967,15 @@ def run_download(job_id, url, format_choice, format_id, options=None):
             target_dir = DOWNLOAD_DIR
             final_filename = filename
             job["saved"] = False
-            if SAVE_DIR:
+            save_dir = job.get("save_dir", SAVE_DIR)
+            if save_dir:
                 try:
-                    os.makedirs(SAVE_DIR, exist_ok=True)
-                    dest = _unique_destination(SAVE_DIR, filename)
+                    os.makedirs(save_dir, exist_ok=True)
+                    dest = _unique_destination(save_dir, filename)
                     shutil.move(chosen, dest)
                     chosen = dest
                     final_filename = os.path.basename(dest)
-                    target_dir = SAVE_DIR
+                    target_dir = save_dir
                     job["saved"] = True
                 except OSError:
                     job["saved"] = False
@@ -759,14 +1064,15 @@ def run_download(job_id, url, format_choice, format_id, options=None):
         target_dir = DOWNLOAD_DIR
         final_filename = filename
         job["saved"] = False
-        if SAVE_DIR:
+        save_dir = job.get("save_dir", SAVE_DIR)
+        if save_dir:
             try:
-                os.makedirs(SAVE_DIR, exist_ok=True)
-                dest = _unique_destination(SAVE_DIR, filename)
+                os.makedirs(save_dir, exist_ok=True)
+                dest = _unique_destination(save_dir, filename)
                 shutil.move(chosen, dest)
                 chosen = dest
                 final_filename = os.path.basename(dest)
-                target_dir = SAVE_DIR
+                target_dir = save_dir
                 job["saved"] = True
             except OSError:
                 job["saved"] = False
@@ -851,11 +1157,130 @@ def _cleanup_loop():
             pass
 
 
+_cleanup_lock = threading.Lock()
+_cleanup_started = False
+
+
+def _ensure_cleanup_loop():
+    global _cleanup_started
+    with _cleanup_lock:
+        if _cleanup_started:
+            return
+        threading.Thread(
+            target=_cleanup_loop,
+            daemon=True,
+            name="clipdock-cleanup",
+        ).start()
+        _cleanup_started = True
+
+
 def _reveal_path(path):
-    if os.name == "nt":
-        subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
-    else:
-        subprocess.Popen(["xdg-open", os.path.dirname(path)])
+    try:
+        if os.name == "nt":
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+            return True
+        opener = shutil.which("xdg-open")
+        if not opener:
+            return False
+        subprocess.Popen([opener, os.path.dirname(path)])
+        return True
+    except OSError:
+        return False
+
+
+def _track_file_transfer(response):
+    global _active_file_transfers, _idle_since
+    with _lifecycle_lock:
+        _active_file_transfers += 1
+        _idle_since = None
+    released = threading.Event()
+
+    def release_transfer():
+        global _active_file_transfers
+        if released.is_set():
+            return
+        released.set()
+        with _lifecycle_lock:
+            _active_file_transfers = max(0, _active_file_transfers - 1)
+
+    response.call_on_close(release_transfer)
+    return response
+
+
+def _has_active_downloads():
+    with _jobs_lock:
+        return any(
+            job.get("status") in ("queued", "downloading")
+            for job in jobs.values()
+        )
+
+
+def _idle_shutdown_loop(server, stop_event):
+    global _idle_since
+    while not stop_event.wait(5):
+        now = time.monotonic()
+        active_downloads = _has_active_downloads()
+        should_stop = False
+        with _lifecycle_lock:
+            stale_last_seen = None
+            for tab_id, last_seen in list(_active_tabs.items()):
+                if now - last_seen > TAB_HEARTBEAT_TTL:
+                    _active_tabs.pop(tab_id, None)
+                    if stale_last_seen is None or last_seen > stale_last_seen:
+                        stale_last_seen = last_seen
+
+            can_stop = (
+                not _active_tabs
+                and not active_downloads
+                and _active_requests == 0
+                and _active_file_transfers == 0
+            )
+            if can_stop:
+                if _idle_since is None:
+                    _idle_since = now
+                    if stale_last_seen is not None:
+                        # Вкладка без leave-сигнала уже молчала TTL, не ждём эту паузу повторно.
+                        _idle_since = min(_idle_since, stale_last_seen)
+                if now - _idle_since >= IDLE_SHUTDOWN_DELAY:
+                    _shutdown_requested.set()
+                    should_stop = True
+            else:
+                _idle_since = None
+
+        if should_stop:
+            stop_event.set()
+            try:
+                server.pull_trigger()
+            except Exception:
+                pass
+            return
+
+
+def _serve_waitress_with_idle_shutdown(server):
+    stop_event = threading.Event()
+    threading.Thread(
+        target=_idle_shutdown_loop,
+        args=(server, stop_event),
+        daemon=True,
+        name="clipdock-idle-shutdown",
+    ).start()
+    try:
+        while not stop_event.is_set() and server._map:
+            server.asyncore.loop(
+                timeout=server.adj.asyncore_loop_timeout,
+                map=server._map,
+                use_poll=server.adj.asyncore_use_poll,
+                count=1,
+            )
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop_event.set()
+        _shutdown_requested.set()
+        try:
+            server.task_dispatcher.shutdown(timeout=5)
+        finally:
+            server.asyncore.close_all(server._map, ignore_all=True)
 
 
 def _extract_subtitles(info):
@@ -893,13 +1318,290 @@ def _format_rank(fmt):
 
 @app.route("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", in_docker=IN_DOCKER)
+
+
+@app.route("/api/health")
+def health_check():
+    status = "stopping" if _shutdown_requested.is_set() else "ready"
+    return jsonify({"status": status})
+
+
+@app.route("/api/presence/<tab_id>", methods=["POST"])
+def register_tab_presence(tab_id):
+    if not _TAB_ID_RE.fullmatch(tab_id):
+        return jsonify({"error": "Invalid tab identifier"}), 400
+    if _shutdown_requested.is_set():
+        return jsonify({"error": "ClipDock is shutting down"}), 503
+    now = time.monotonic()
+    with _lifecycle_lock:
+        stale_tabs = [
+            stale_id for stale_id, last_seen in _active_tabs.items()
+            if now - last_seen > TAB_HEARTBEAT_TTL
+        ]
+        for stale_id in stale_tabs:
+            _active_tabs.pop(stale_id, None)
+        _active_tabs[tab_id] = now
+    return jsonify({"ok": True})
+
+
+@app.route("/api/presence/<tab_id>/leave", methods=["POST"])
+def unregister_tab_presence(tab_id):
+    if not _TAB_ID_RE.fullmatch(tab_id):
+        return jsonify({"error": "Invalid tab identifier"}), 400
+    with _lifecycle_lock:
+        _active_tabs.pop(tab_id, None)
+    return jsonify({"ok": True})
+
+
+@app.errorhandler(413)
+def request_too_large(_error):
+    return jsonify({"error": "Cookies files must be 3 MB or smaller"}), 413
+
+
+def _settings_payload():
+    with _settings_lock:
+        profiles = {}
+        for raw_domain in APP_SETTINGS.get("cookie_profiles", {}):
+            domain = _normalize_cookie_domain(raw_domain)
+            if domain:
+                profiles[domain] = True
+        save_dir = SAVE_DIR
+        retries = DOWNLOAD_RETRIES
+        use_browser_cookies = APP_SETTINGS.get("use_browser_cookies", True)
+    if os.path.isfile(LEGACY_COOKIES_FILE):
+        profiles.setdefault("youtube.com", True)
+    cookies = []
+    for domain in sorted(profiles):
+        path = _cookie_file_for_domain(domain)
+        legacy = domain == "youtube.com" and os.path.isfile(LEGACY_COOKIES_FILE)
+        cookies.append({
+            "domain": domain,
+            "configured": os.path.isfile(path) or legacy,
+        })
+    return {
+        "save_dir": save_dir,
+        "download_retries": retries,
+        "use_browser_cookies": use_browser_cookies,
+        "cookies": cookies,
+    }
+
+
+@app.route("/api/settings", methods=["GET"])
+def get_settings():
+    return jsonify(_settings_payload())
+
+
+@app.route("/api/settings", methods=["POST"])
+def update_settings():
+    global SAVE_DIR, DOWNLOAD_RETRIES
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Settings must be sent as a JSON object"}), 400
+    raw_save_dir = data.get("save_dir", SAVE_DIR)
+    if not isinstance(raw_save_dir, str) or len(raw_save_dir) > 1024:
+        return jsonify({"error": "Invalid save folder"}), 400
+    save_dir = os.path.expanduser(os.path.expandvars(raw_save_dir.strip()))
+    if save_dir and not os.path.isabs(save_dir):
+        return jsonify({"error": "Enter an absolute folder path"}), 400
+    if save_dir:
+        try:
+            os.makedirs(save_dir, exist_ok=True)
+            if not os.path.isdir(save_dir):
+                raise OSError("Path is not a folder")
+            probe = os.path.join(save_dir, f".clipdock-write-test-{uuid.uuid4().hex}")
+            try:
+                with open(probe, "wb"):
+                    pass
+            finally:
+                try:
+                    os.remove(probe)
+                except OSError:
+                    pass
+        except OSError as e:
+            return jsonify({"error": f"Cannot use this folder: {e}"}), 400
+
+    raw_retries = data.get("download_retries", DOWNLOAD_RETRIES)
+    if isinstance(raw_retries, bool):
+        return jsonify({"error": "Retries must be a number from 0 to 10"}), 400
+    try:
+        retries = int(raw_retries)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Retries must be a number from 0 to 10"}), 400
+    if retries < 0 or retries > 10:
+        return jsonify({"error": "Retries must be a number from 0 to 10"}), 400
+    use_browser_cookies = data.get(
+        "use_browser_cookies",
+        APP_SETTINGS.get("use_browser_cookies", True),
+    )
+    if not isinstance(use_browser_cookies, bool):
+        return jsonify({"error": "Browser cookies setting must be true or false"}), 400
+
+    with _settings_lock:
+        previous = dict(APP_SETTINGS)
+        APP_SETTINGS["save_dir"] = save_dir
+        APP_SETTINGS["download_retries"] = retries
+        APP_SETTINGS["use_browser_cookies"] = use_browser_cookies
+        if not _write_settings_locked():
+            APP_SETTINGS.clear()
+            APP_SETTINGS.update(previous)
+            return jsonify({"error": "Could not save settings"}), 500
+        SAVE_DIR = save_dir
+        DOWNLOAD_RETRIES = retries
+    _clear_info_cache()
+    return jsonify(_settings_payload())
+
+
+@app.route("/api/settings/cookies", methods=["POST"])
+def upload_cookie_profile():
+    domain = _normalize_cookie_domain(request.form.get("domain", ""))
+    upload = request.files.get("file")
+    if not domain:
+        return jsonify({"error": "Enter a valid website domain, such as youtube.com"}), 400
+    if not upload or not upload.filename:
+        return jsonify({"error": "Choose a cookies.txt file"}), 400
+    content = upload.stream.read(3 * 1024 * 1024 + 1)
+    if len(content) > 3 * 1024 * 1024:
+        return jsonify({"error": "Cookies file is larger than 3 MB"}), 413
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return jsonify({"error": "Cookies file must be a Netscape-format text file"}), 400
+    header_ok = any(
+        "netscape http cookie file" in line.lower() or "http cookie file" in line.lower()
+        for line in text.splitlines()[:10]
+    )
+    cookie_rows = [
+        line for line in text.splitlines()
+        if (line.startswith("#HttpOnly_") or (line and not line.startswith("#")))
+        and len(line.split("\t")) >= 7
+    ]
+    if not header_ok or not cookie_rows:
+        return jsonify({"error": "This does not look like a Netscape cookies.txt export"}), 400
+
+    normalized_content = text.encode("utf-8")
+    _clear_info_cache()
+    try:
+        os.makedirs(COOKIE_DIR, exist_ok=True)
+        target = _cookie_file_for_domain(domain)
+        temp = target + "." + uuid.uuid4().hex + ".tmp"
+        with open(temp, "wb") as f:
+            f.write(normalized_content)
+        try:
+            os.chmod(temp, 0o600)
+        except OSError:
+            pass
+    except OSError:
+        try:
+            if "temp" in locals() and os.path.exists(temp):
+                os.remove(temp)
+        except OSError:
+            pass
+        return jsonify({"error": "Could not store the cookies file"}), 500
+
+    with _settings_lock:
+        profiles = APP_SETTINGS.setdefault("cookie_profiles", {})
+        had_profile = domain in profiles
+        previous_profile = profiles.get(domain)
+        profiles[domain] = True
+        if not _write_settings_locked():
+            try:
+                if had_profile:
+                    profiles[domain] = previous_profile
+                else:
+                    profiles.pop(domain, None)
+                os.remove(temp)
+            except OSError:
+                pass
+            return jsonify({"error": "Could not save cookie settings"}), 500
+        try:
+            os.replace(temp, target)
+        except OSError:
+            if had_profile:
+                profiles[domain] = previous_profile
+            else:
+                profiles.pop(domain, None)
+            _write_settings_locked()
+            try:
+                os.remove(temp)
+            except OSError:
+                pass
+            return jsonify({"error": "Could not store the cookies file"}), 500
+    return jsonify(_settings_payload())
+
+
+@app.route("/api/settings/cookies/<domain>", methods=["DELETE"])
+def delete_cookie_profile(domain):
+    domain = _normalize_cookie_domain(domain)
+    if not domain:
+        return jsonify({"error": "Invalid website domain"}), 400
+    _clear_info_cache()
+    paths = [_cookie_file_for_domain(domain)]
+    if domain == "youtube.com":
+        paths.append(LEGACY_COOKIES_FILE)
+    for path in paths:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return jsonify({"error": "Could not remove the cookies file"}), 500
+    with _settings_lock:
+        profiles = APP_SETTINGS.get("cookie_profiles", {})
+        if domain in profiles:
+            previous_profile = profiles.pop(domain)
+            if not _write_settings_locked():
+                profiles[domain] = previous_profile
+                return jsonify({"error": "Could not save cookie settings"}), 500
+    return jsonify(_settings_payload())
+
+
+@app.route("/api/settings/cookies", methods=["DELETE"])
+def delete_all_cookie_profiles():
+    _clear_info_cache()
+    with _settings_lock:
+        previous_profiles = dict(APP_SETTINGS.get("cookie_profiles", {}))
+        APP_SETTINGS["cookie_profiles"] = {}
+        if not _write_settings_locked():
+            APP_SETTINGS["cookie_profiles"] = previous_profiles
+            return jsonify({"error": "Could not save cookie settings"}), 500
+
+    failed = False
+    try:
+        if os.path.isdir(COOKIE_DIR):
+            for name in os.listdir(COOKIE_DIR):
+                path = os.path.join(COOKIE_DIR, name)
+                if os.path.isfile(path):
+                    try:
+                        os.remove(path)
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        failed = True
+    except OSError:
+        failed = True
+    try:
+        os.remove(LEGACY_COOKIES_FILE)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        failed = True
+    if failed:
+        return jsonify({"error": "Could not remove all cookies files"}), 500
+    return jsonify(_settings_payload())
+
+
+def _string_field(data, key, default=""):
+    value = data.get(key, default)
+    return value.strip() if isinstance(value, str) else default
 
 
 @app.route("/api/info", methods=["POST"])
 def get_info():
-    data = request.json
-    url = data.get("url", "").strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Request body must be a JSON object"}), 400
+    url = _string_field(data, "url")
     if not url:
         return jsonify({"error": "No URL provided"}), 400
 
@@ -909,7 +1611,7 @@ def get_info():
 
     cmd = ["--no-playlist", "-j", "--", url]
     try:
-        result = _run_ytdlp(cmd, timeout=60)
+        result = _run_ytdlp(cmd, timeout=60, url=url)
         if result.returncode != 0:
             return jsonify({"error": result.stderr.strip().split("\n")[-1]}), 400
 
@@ -954,14 +1656,16 @@ def get_info():
 
 @app.route("/api/playlist", methods=["POST"])
 def get_playlist_info():
-    data = request.json
-    url = data.get("url", "").strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Request body must be a JSON object"}), 400
+    url = _string_field(data, "url")
     if not url:
         return jsonify({"error": "No URL provided"}), 400
 
     cmd = ["--flat-playlist", "-J", "--", url]
     try:
-        result = _run_ytdlp(cmd, timeout=60)
+        result = _run_ytdlp(cmd, timeout=60, url=url)
         if result.returncode != 0:
             return jsonify({"error": result.stderr.strip().split("\n")[-1]}), 400
 
@@ -977,26 +1681,33 @@ def get_playlist_info():
 
 @app.route("/api/download", methods=["POST"])
 def start_download():
-    data = request.json
-    url = data.get("url", "").strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Request body must be a JSON object"}), 400
+    url = _string_field(data, "url")
     format_choice = data.get("format", "video")
-    format_id = data.get("format_id")
-    title = data.get("title", "")
-    if format_choice not in ("video", "audio", "m4a", "subs"):
+    if not isinstance(format_choice, str) or format_choice not in ("video", "audio", "m4a", "subs"):
         format_choice = "video"
+    format_id = data.get("format_id")
+    format_id = format_id.strip() if isinstance(format_id, str) and format_id.strip() else None
+    title = _string_field(data, "title")
     options = {
-        "start": (data.get("start") or "").strip(),
-        "end": (data.get("end") or "").strip(),
+        "start": _string_field(data, "start"),
+        "end": _string_field(data, "end"),
         "sponsorblock": bool(data.get("sponsorblock")),
         "embed_metadata": bool(data.get("embed_metadata")),
         "subtitles": bool(data.get("subtitles")),
-        "sub_format": (data.get("sub_format") or "srt").strip().lower(),
-        "subtitle_lang": (data.get("subtitle_lang") or "").strip(),
-        "subtitle_kind": (data.get("subtitle_kind") or "").strip().lower(),
+        "sub_format": _string_field(data, "sub_format", "srt").lower() or "srt",
+        "subtitle_lang": _string_field(data, "subtitle_lang"),
+        "subtitle_kind": _string_field(data, "subtitle_kind").lower(),
     }
 
     if not url:
         return jsonify({"error": "No URL provided"}), 400
+
+    with _settings_lock:
+        save_dir = SAVE_DIR
+        download_retries = DOWNLOAD_RETRIES
 
     job_id = uuid.uuid4().hex[:10]
     now = time.time()
@@ -1005,6 +1716,8 @@ def start_download():
         "status": "queued",
         "url": url,
         "title": title,
+        "save_dir": save_dir,
+        "download_retries": download_retries,
         "created": now,
         "updated": now,
         "progress": {"percent": None, "speed": "", "eta": ""},
@@ -1066,7 +1779,7 @@ def download_file(job_id):
         filename = job["filename"]
     if not os.path.isfile(file_path):
         return jsonify({"error": "File is no longer available"}), 404
-    return send_file(file_path, as_attachment=True, download_name=filename)
+    return _track_file_transfer(send_file(file_path, as_attachment=True, download_name=filename))
 
 
 @app.route("/api/subtitle/<job_id>/<int:index>")
@@ -1083,7 +1796,7 @@ def download_subtitle(job_id, index):
     if not os.path.isfile(path):
         return jsonify({"error": "Subtitle is no longer available"}), 404
     name = names[index] if index < len(names) else os.path.basename(path)
-    return send_file(path, as_attachment=True, download_name=name)
+    return _track_file_transfer(send_file(path, as_attachment=True, download_name=name))
 
 
 @app.route("/api/reveal/<job_id>", methods=["POST"])
@@ -1095,7 +1808,8 @@ def reveal_file(job_id):
         file_path = job.get("file")
     if not file_path or not os.path.isfile(file_path):
         return jsonify({"error": "File not found"}), 404
-    _reveal_path(file_path)
+    if not _reveal_path(file_path):
+        return jsonify({"error": "Open in folder is not available in this environment"}), 501
     return jsonify({"ok": True})
 
 
@@ -1123,7 +1837,8 @@ def reveal_history_file(entry_id):
     entry = _find_history(entry_id)
     if not entry or not entry.get("path") or not os.path.isfile(entry["path"]):
         return jsonify({"error": "File not found"}), 404
-    _reveal_path(entry["path"])
+    if not _reveal_path(entry["path"]):
+        return jsonify({"error": "Open in folder is not available in this environment"}), 501
     return jsonify({"ok": True})
 
 
@@ -1132,18 +1847,30 @@ def history_file(entry_id):
     entry = _find_history(entry_id)
     if not entry or not entry.get("path") or not os.path.isfile(entry["path"]):
         return jsonify({"error": "File not found"}), 404
-    return send_file(entry["path"], as_attachment=True, download_name=entry.get("filename") or os.path.basename(entry["path"]))
+    return _track_file_transfer(
+        send_file(
+            entry["path"],
+            as_attachment=True,
+            download_name=entry.get("filename") or os.path.basename(entry["path"]),
+        )
+    )
+
+
+_ensure_cleanup_loop()
 
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8899))
     host = os.environ.get("HOST", "127.0.0.1")
-    threading.Thread(target=_cleanup_loop, daemon=True).start()
     try:
-        from waitress import serve
+        from waitress.server import create_server
     except ImportError:
-        serve = None
-    if serve:
-        serve(app, host=host, port=port, threads=8)
+        create_server = None
+    if create_server:
+        server = create_server(app, host=host, port=port, threads=8)
+        if os.environ.get("CLIPDOCK_AUTO_SHUTDOWN", "").strip().lower() in ("1", "true", "yes", "on"):
+            _serve_waitress_with_idle_shutdown(server)
+        else:
+            server.run()
     else:
         app.run(host=host, port=port, threaded=True)

@@ -125,6 +125,68 @@
       color: var(--muted);
       font-family: inherit;
     }
+    .settings-dialog {
+      width: min(600px, calc(100vw - 28px));
+      max-height: min(84vh, 760px);
+      margin: auto;
+      padding: 0;
+      overflow: auto;
+      color: var(--fg);
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6);
+    }
+    .settings-dialog::backdrop { background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(3px); }
+    .settings-panel { padding: 20px; }
+    .settings-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .settings-head h2 { font-size: 1rem; }
+    .settings-section {
+      padding: 15px 0;
+      border-top: 1px solid var(--border);
+      display: grid;
+      gap: 10px;
+    }
+    .settings-section h3 { font-size: 0.78rem; color: var(--fg); }
+    .settings-label { display: grid; gap: 6px; font-size: 0.72rem; color: var(--muted); }
+    .settings-input {
+      width: 100%;
+      padding: 9px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 7px;
+      outline: none;
+      background: var(--bg);
+      color: var(--fg);
+      font: 0.76rem var(--mono);
+    }
+    .settings-input:focus { border-color: var(--accent-border); }
+    .settings-note { color: var(--muted); font-size: 0.7rem; line-height: 1.55; }
+    .settings-note a { color: #fdba74; }
+    .settings-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .settings-status { min-height: 1em; color: var(--muted); font-size: 0.7rem; line-height: 1.4; }
+    .settings-status.error { color: #fca5a5; }
+    .settings-status.success { color: #86efac; }
+    .cookie-list { display: grid; gap: 7px; }
+    .cookie-entry {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      font: 0.72rem var(--mono);
+    }
+    .cookie-entry small { display: block; margin-top: 3px; color: var(--muted-2); font: 0.65rem var(--sans); }
+    .danger-btn { color: #fca5a5; border-color: rgba(239, 68, 68, 0.25); }
+    .danger-btn:hover { background: var(--error-soft); border-color: rgba(239, 68, 68, 0.5); }
 
     /* Layout */
     .workspace {
@@ -880,7 +942,7 @@
     }
   </style>
 </head>
-<body>
+<body data-in-docker="{{ 'true' if in_docker else 'false' }}">
   <div class="app">
     <header class="topbar">
       <div class="brand">
@@ -899,8 +961,74 @@
           <span id="activeText">0 active</span>
         </div>
         <div class="kbd-hint"><kbd>Enter</kbd> to fetch</div>
+        <button type="button" class="ghost-btn" onclick="openSettings()">Settings</button>
       </div>
     </header>
+
+    <dialog id="settingsDialog" class="settings-dialog" aria-labelledby="settingsTitle">
+      <div class="settings-panel">
+        <div class="settings-head">
+          <h2 id="settingsTitle">Settings</h2>
+          <button type="button" class="ghost-btn" onclick="closeSettings()">Close</button>
+        </div>
+
+        <section class="settings-section">
+          <h3>Downloads</h3>
+          <div id="saveDirSection"{% if in_docker %} hidden{% endif %}>
+            <label class="settings-label" for="settingSaveDir">
+              Save folder
+              <input id="settingSaveDir" class="settings-input" type="text" placeholder="C:\Users\You\Downloads\ClipDock">
+            </label>
+            <p class="settings-note">Enter a full folder path. Leave empty to let the browser ask where to save each file.</p>
+          </div>
+          <label class="settings-label" for="settingRetries">
+            Automatic retries for temporary errors
+            <select id="settingRetries" class="settings-input">
+              <option value="0">0</option><option value="1">1</option><option value="2">2</option>
+              <option value="3">3</option><option value="4">4</option><option value="5">5</option>
+              <option value="6">6</option><option value="7">7</option><option value="8">8</option>
+              <option value="9">9</option><option value="10">10</option>
+            </select>
+          </label>
+          <label class="settings-note">
+            <input id="settingBrowserCookies" type="checkbox" checked>
+            Use browser cookies automatically when no imported file matches
+          </label>
+          <div class="settings-actions">
+            <button type="button" class="ghost-btn" onclick="saveSettings()">Save settings</button>
+            <span id="settingsStatus" class="settings-status" role="status"></span>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h3>Cookies for websites</h3>
+          <p class="settings-note">
+            Sign in to the website in your browser, then export its cookies as a Netscape-format
+            <code>cookies.txt</code> file with
+            <a href="https://chromewebstore.google.com/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc?hl=en" target="_blank" rel="noopener noreferrer">Get cookies.txt LOCALLY</a>.
+            Import one file per website below. Cookies stay on this computer and can grant access to your account, so do not share them.
+          </p>
+          <label class="settings-label" for="cookieDomain">
+            Website domain
+            <input id="cookieDomain" class="settings-input" type="text" value="youtube.com" placeholder="youtube.com">
+          </label>
+          <input id="cookieFile" type="file" accept=".txt,text/plain" hidden>
+          <div class="settings-actions">
+            <button type="button" class="ghost-btn" onclick="chooseCookieFile()">Import cookies.txt</button>
+            <button type="button" class="ghost-btn danger-btn" onclick="clearAllCookies()">Delete all uploaded cookies</button>
+          </div>
+          <div id="cookieStatus" class="settings-status" role="status"></div>
+          <div id="cookieProfiles" class="cookie-list">
+            <div class="settings-note">Loading saved cookie profiles...</div>
+          </div>
+          <p class="settings-note">Deleting uploaded cookies does not remove cookies stored inside your browser. The checkbox above controls whether ClipDock may read them automatically.</p>
+          <p class="settings-note">
+            If yt-dlp reports that its extractor is outdated, restart ClipDock first so it can update.
+            Cookies help only when the website requires sign-in.
+          </p>
+        </section>
+      </div>
+    </dialog>
 
     <div class="workspace">
       <main>
@@ -1001,6 +1129,7 @@
   </div>
 
   <script>
+    const IN_DOCKER = document.body.dataset.inDocker === 'true';
     let currentFormat = 'video';
     let cardData = [];
     let subsBeforeSubsMode = false;
@@ -1202,6 +1331,27 @@
       }
     }
 
+    const tabPresenceId = window.crypto?.randomUUID
+      ? window.crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+    const tabPresenceUrl = `/api/presence/${encodeURIComponent(tabPresenceId)}`;
+
+    function sendTabHeartbeat() {
+      fetch(tabPresenceUrl, { method: 'POST', keepalive: true }).catch(() => {});
+    }
+
+    function releaseTabPresence() {
+      const leaveUrl = `${tabPresenceUrl}/leave`;
+      if (!navigator.sendBeacon(leaveUrl, new Blob(['leave'], { type: 'text/plain' }))) {
+        fetch(leaveUrl, { method: 'POST', keepalive: true }).catch(() => {});
+      }
+    }
+
+    sendTabHeartbeat();
+    window.setInterval(sendTabHeartbeat, 20000);
+    window.addEventListener('pageshow', sendTabHeartbeat);
+    window.addEventListener('pagehide', releaseTabPresence);
+
     window.addEventListener('focus', () => { document.title = DEFAULT_TITLE; });
 
     function syncChipVisual(chipId, input) {
@@ -1395,21 +1545,155 @@
     }
 
     function friendlyError(err) {
-      if (err.includes('not a bot') || err.includes('Sign in to confirm')) {
-        return 'YouTube requires sign-in cookies. Close the browser before starting ClipDock, or save cookies.txt into the ClipDock folder.';
+      const lower = String(err || '').toLowerCase();
+      if ([
+        'sign in to confirm', 'not a bot', 'login_required', 'login required',
+        'login details are needed', 'requires authentication', 'registered users',
+        'age-restricted', 'confirm your age', 'use --cookies',
+      ].some(x => lower.includes(x))) {
+        return 'This site requires sign-in. Export cookies.txt for this website and import it in Settings.';
       }
-      if (err.includes('Unsupported URL')) return 'This URL is not supported';
-      if (err.includes('Video unavailable')) return 'Video is unavailable or private';
-      if (err.includes('Private video')) return 'This video is private';
-      if (err.includes('HTTP Error 403')) return 'Access denied by the platform';
-      if (err.includes('HTTP Error 404')) return 'Video not found';
-      if (err.includes('copyright')) return 'Video blocked due to copyright';
-      if (err.includes('geo')) return 'Video not available in your region';
-      if (err.includes('timed out') || err.includes('Timed out')) return 'Request timed out — try again';
-      if (err.includes('network') || err.includes('Network')) return 'Network error — check your connection';
-      return err.length > 90 ? err.slice(0, 90) + '...' : err;
+      if (['requested format is not available', 'no video formats found', 'only images are available'].some(x => lower.includes(x))) {
+        return 'No usable media formats were returned. Restart ClipDock to update yt-dlp. If the site requires sign-in, import its cookies in Settings.';
+      }
+      if ([
+        'please update yt-dlp', 'extractor is out of date', 'update yt-dlp',
+        'older than 90 days', 'confirm you are on the latest version',
+      ].some(x => lower.includes(x))) {
+        return 'yt-dlp may be outdated. Restart ClipDock to update it. If the site then requires sign-in, import its cookies in Settings.';
+      }
+      if (['nsig extraction failed', 'n challenge solving failed', 'challenge solving failed'].some(x => lower.includes(x))) {
+        return 'YouTube player verification failed. Restart ClipDock to update yt-dlp and its JavaScript components.';
+      }
+      if (lower.includes('unsupported url')) return 'This URL is not supported';
+      if (lower.includes('video unavailable')) return 'Video is unavailable or private';
+      if (lower.includes('private video')) return 'This video is private';
+      if (lower.includes('http error 403')) return 'The site denied the request. Retry or restart ClipDock to update yt-dlp. Cookies help only if the site asks you to sign in.';
+      if (lower.includes('http error 404')) return 'Video not found';
+      if (lower.includes('copyright')) return 'Video blocked due to copyright';
+      if (lower.includes('geo')) return 'Video not available in your region';
+      if (lower.includes('timed out')) return 'Request timed out. Try again.';
+      if (lower.includes('network')) return 'Network error. Check your connection.';
+      return String(err || 'Download failed').length > 160 ? String(err).slice(0, 160) + '...' : String(err || 'Download failed');
     }
 
+    function setSettingsStatus(id, text, kind = '') {
+      const el = document.getElementById(id);
+      el.textContent = text;
+      el.className = `settings-status${kind ? ` ${kind}` : ''}`;
+    }
+
+    function openSettings() {
+      document.getElementById('settingsDialog').showModal();
+      loadSettings();
+    }
+
+    function closeSettings() {
+      document.getElementById('settingsDialog').close();
+    }
+
+    function renderCookieProfiles(profiles) {
+      const el = document.getElementById('cookieProfiles');
+      if (!profiles || !profiles.length) {
+        el.innerHTML = '<div class="settings-note">No uploaded cookies saved.</div>';
+        return;
+      }
+      el.innerHTML = profiles.map(p => `
+        <div class="cookie-entry">
+          <div>${esc(p.domain)}<small>${p.configured === false ? 'Cookies file is missing' : 'Cookies stored locally'}</small></div>
+          <button type="button" class="ghost-btn danger-btn" onclick="deleteCookieProfile('${esc(p.domain)}')">Delete</button>
+        </div>
+      `).join('');
+    }
+
+    async function loadSettings() {
+      try {
+        const res = await fetch('/api/settings');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not load settings');
+        document.getElementById('settingSaveDir').value = data.save_dir || '';
+        document.getElementById('settingRetries').value = String(data.download_retries ?? 3);
+        document.getElementById('settingBrowserCookies').checked = data.use_browser_cookies !== false;
+        renderCookieProfiles(data.cookies || []);
+      } catch (err) {
+        setSettingsStatus('settingsStatus', err.message, 'error');
+      }
+    }
+
+    async function saveSettings() {
+      setSettingsStatus('settingsStatus', 'Saving...');
+      try {
+        const res = await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            save_dir: document.getElementById('settingSaveDir').value,
+            download_retries: Number(document.getElementById('settingRetries').value),
+            use_browser_cookies: document.getElementById('settingBrowserCookies').checked,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not save settings');
+        document.getElementById('settingSaveDir').value = data.save_dir || '';
+        setSettingsStatus('settingsStatus', 'Settings saved.', 'success');
+      } catch (err) {
+        setSettingsStatus('settingsStatus', err.message, 'error');
+      }
+    }
+
+    function chooseCookieFile() {
+      const input = document.getElementById('cookieFile');
+      input.value = '';
+      input.click();
+    }
+
+    async function uploadCookies() {
+      const input = document.getElementById('cookieFile');
+      if (!input.files.length) return;
+      const form = new FormData();
+      form.append('domain', document.getElementById('cookieDomain').value);
+      form.append('file', input.files[0]);
+      setSettingsStatus('cookieStatus', 'Importing cookies...');
+      try {
+        const res = await fetch('/api/settings/cookies', { method: 'POST', body: form });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not import cookies');
+        renderCookieProfiles(data.cookies || []);
+        input.value = '';
+        setSettingsStatus('cookieStatus', 'Cookies imported for this website.', 'success');
+      } catch (err) {
+        input.value = '';
+        setSettingsStatus('cookieStatus', err.message, 'error');
+      }
+    }
+
+    async function deleteCookieProfile(domain) {
+      if (!confirm(`Delete saved cookies for ${domain}?`)) return;
+      try {
+        const res = await fetch(`/api/settings/cookies/${encodeURIComponent(domain)}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not delete cookies');
+        renderCookieProfiles(data.cookies || []);
+        setSettingsStatus('cookieStatus', `Cookies deleted for ${domain}.`, 'success');
+      } catch (err) {
+        setSettingsStatus('cookieStatus', err.message, 'error');
+      }
+    }
+
+    async function clearAllCookies() {
+      if (!confirm('Delete all uploaded cookies, including the legacy ClipDock cookies.txt file?')) return;
+      try {
+        const res = await fetch('/api/settings/cookies', { method: 'DELETE' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not delete cookies');
+        renderCookieProfiles(data.cookies || []);
+        setSettingsStatus('cookieStatus', 'All uploaded cookies deleted.', 'success');
+      } catch (err) {
+        setSettingsStatus('cookieStatus', err.message, 'error');
+      }
+    }
+
+    document.getElementById('cookieFile').addEventListener('change', uploadCookies);
     document.getElementById('urls').addEventListener('input', updateUrlMeta);
     document.getElementById('urls').addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); }
@@ -1589,7 +1873,7 @@
         const downloadedSubs = c.downloadedSubtitles || [];
         let subsInfo = '';
         if (downloadedSubs.length) {
-          if (c.saved) {
+          if (c.saved && !IN_DOCKER) {
             subsInfo = `<span class="card-status">+${downloadedSubs.length} sub${downloadedSubs.length === 1 ? '' : 's'}</span>`;
           } else {
             subsInfo = downloadedSubs.map((name, i) =>
@@ -1597,7 +1881,7 @@
             ).join('');
           }
         }
-        if (c.saved) {
+        if (c.saved && !IN_DOCKER) {
           actionHtml = `<button type="button" class="card-dl-btn done" onclick="revealCard(${idx})">Open in Explorer</button>
             <span class="card-status done" title="${esc(c.filename || '')}">${esc(c.filename || '')}</span>${subsInfo}`;
         } else {
@@ -1785,7 +2069,7 @@
       el.innerHTML = items.map(h => {
         const title = h.title || h.filename || h.url || 'Untitled';
         let btn = '';
-        if (h.saved && h.exists) {
+        if (h.saved && h.exists && !IN_DOCKER) {
           btn = `<button type="button" class="hist-btn" onclick="revealHistory('${esc(h.id)}')">Explorer</button>`;
         } else if (h.exists) {
           btn = `<a class="hist-btn" href="/api/history/file/${esc(h.id)}">Save</a>`;
