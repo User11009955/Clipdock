@@ -345,9 +345,11 @@ def _normalize_cookie_domain(value):
         return None
     for alias, canonical in sorted(_COOKIE_DOMAIN_ALIASES.items(), key=lambda item: len(item[0]), reverse=True):
         if value == alias:
-            return canonical
+            value = canonical
+            break
         if value.endswith("." + alias):
-            return value[:-len(alias)] + canonical
+            value = value[:-len(alias)] + canonical
+            break
     if value == "youtube.com" or value.endswith(".youtube.com"):
         return "youtube.com"
     return value
@@ -526,7 +528,14 @@ def _run_ytdlp(args, timeout, url=None):
     plan = _cookie_plan(url)
     last = None
     for idx, (use_cookies, cookies) in enumerate(plan):
-        result = subprocess.run(base + cookies + args, capture_output=True, text=True, timeout=timeout)
+        result = subprocess.run(
+            base + cookies + args,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
         last = result
         if result.returncode == 0 or idx == len(plan) - 1:
             break
@@ -660,9 +669,12 @@ def _handle_progress_line(job, line):
         job["progress"] = {"percent": None, "speed": "", "eta": "", "stage": "Processing..."}
         job["updated"] = time.time()
         return False
-    if not line.startswith("download:"):
+    if line.startswith("CLIPDOCK_PROG:"):
+        line = line[len("CLIPDOCK_PROG:"):].strip()
+    elif line.startswith("download:"):
+        line = line[len("download:"):].strip()
+    else:
         return False
-    line = line[len("download:"):].strip()
     parts = line.split("|")
     if len(parts) < 3:
         return False
@@ -1005,7 +1017,7 @@ def run_download(job_id, url, format_choice, format_id, options=None):
             "--fragment-retries", "10",
             "--socket-timeout", "30",
             "--newline",
-            "--progress-template", "download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
+            "--progress-template", "download:CLIPDOCK_PROG:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
         ]
 
         section = _build_section(options.get("start"), options.get("end"))

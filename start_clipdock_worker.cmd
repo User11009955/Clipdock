@@ -16,7 +16,10 @@ exit /b %errorlevel%
 :main
 call :check_existing
 if not errorlevel 1 exit /b 0
-if not exist "venv\Scripts\python.exe" call :create_venv
+if not exist "venv\Scripts\python.exe" (
+  call :create_venv
+  if errorlevel 1 exit /b 1
+)
 if not exist "venv\Scripts\python.exe" exit /b 1
 if not exist "bin\deno.exe" call :download_deno
 
@@ -72,6 +75,7 @@ echo Installing Python dependencies...
 "venv\Scripts\python.exe" -m pip install -q --disable-pip-version-check -r requirements.txt
 if errorlevel 1 (
   echo Failed to install Python dependencies.
+  rmdir /s /q venv 2>nul
   exit /b 1
 )
 type nul > "%CLIPDOCK_LOG_DIR%\last_update"
