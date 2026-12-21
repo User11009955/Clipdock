@@ -8,8 +8,7 @@ if not exist "venv\Scripts\python.exe" exit /b 1
 if not exist "bin\deno.exe" call :download_deno
 
 if not defined CLIPDOCK_NO_UPDATE (
-  echo Checking yt-dlp updates...
-  "venv\Scripts\python.exe" -m pip install -q --disable-pip-version-check -U yt-dlp yt-dlp-ejs
+  call :check_ytdlp
 )
 if not defined CLIPDOCK_SAVE_DIR set "CLIPDOCK_SAVE_DIR=%USERPROFILE%\Downloads\ClipDock"
 if not defined CLIPDOCK_MAX_WORKERS set "CLIPDOCK_MAX_WORKERS=4"
@@ -22,6 +21,28 @@ if exist "%EDGE%" (
 )
 "venv\Scripts\python.exe" app.py
 pause
+exit /b 0
+
+:check_ytdlp
+echo Checking yt-dlp updates...
+set "YTDLP_CHECK=%TEMP%\clipdock-ytdlp-%RANDOM%.txt"
+"venv\Scripts\python.exe" -m pip list --outdated --format=columns --disable-pip-version-check > "%YTDLP_CHECK%"
+if errorlevel 1 (
+  echo Could not check for updates. Trying to update anyway.
+  goto :update_ytdlp
+)
+findstr /i /r /c:"^yt-dlp[ ]" /c:"^yt-dlp-ejs[ ]" "%YTDLP_CHECK%" >nul
+if errorlevel 1 (
+  echo yt-dlp and yt-dlp-ejs are already up to date.
+  del /q "%YTDLP_CHECK%" 2>nul
+  exit /b 0
+)
+echo Updates found. Updating yt-dlp and yt-dlp-ejs. Please wait...
+
+:update_ytdlp
+"venv\Scripts\python.exe" -m pip install --disable-pip-version-check -U yt-dlp yt-dlp-ejs
+if errorlevel 1 echo [WARN] Failed to update yt-dlp packages. Continuing startup.
+if defined YTDLP_CHECK del /q "%YTDLP_CHECK%" 2>nul
 exit /b 0
 
 :create_venv
