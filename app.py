@@ -8,6 +8,7 @@ import hashlib
 import html
 import json
 import re
+import signal
 import subprocess
 import threading
 import urllib.request
@@ -186,6 +187,7 @@ else:
     _configured_save_dir = ""
 SAVE_DIR = "" if IN_DOCKER else (_configured_save_dir.strip() if isinstance(_configured_save_dir, str) else "")
 PROXY = os.environ.get("CLIPDOCK_PROXY", "").strip()
+FORCE_IPV4 = os.environ.get("CLIPDOCK_FORCE_IPV4", "").strip().lower() in ("1", "true", "yes", "on")
 # Когда использовать cookies: "fallback" (сначала без них, с ними только при bot-wall),
 # "off" (никогда), "always" (сначала с ними, без них — только если cookies не читаются)
 COOKIE_MODE = os.environ.get("CLIPDOCK_COOKIE_MODE", "fallback").strip().lower()
@@ -198,7 +200,24 @@ HISTORY_LIMIT = 100
 
 # Настройки скорости загрузки (можно переопределить переменными окружения)
 CONCURRENT_FRAGMENTS = os.environ.get("CLIPDOCK_CONCURRENT_FRAGMENTS", "8")
-HTTP_CHUNK_SIZE = os.environ.get("CLIPDOCK_HTTP_CHUNK_SIZE", "10M")
+HTTP_CHUNK_SIZE = os.environ.get("CLIPDOCK_HTTP_CHUNK_SIZE", "10M").strip()
+CHUNK_OFF_VALUES = ("", "0", "off", "false", "no", "none")
+
+
+def _parallel_mode(value):
+    value = (value or "all").strip().lower()
+    if value in CHUNK_OFF_VALUES:
+        return "off"
+    if value == "youtube":
+        return "youtube"
+    return "all"
+
+
+PARALLEL_DOWNLOAD_MODE = _parallel_mode(os.environ.get("CLIPDOCK_YOUTUBE_PARALLEL", "all"))
+YOUTUBE_CONNECTIONS = _bounded_int(
+    APP_SETTINGS.get("parallel_connections", os.environ.get("CLIPDOCK_YOUTUBE_CONNECTIONS", "4")),
+    4, 1, 6,
+)
 DOWNLOAD_TIMEOUT = int(os.environ.get("CLIPDOCK_DOWNLOAD_TIMEOUT", str(24 * 3600)))
 DOWNLOAD_RETRIES = _bounded_int(
     APP_SETTINGS.get("download_retries", os.environ.get("CLIPDOCK_DOWNLOAD_RETRIES", "3")),
@@ -564,12 +583,27 @@ def _cookie_args(url=None):
     return []
 
 
-def _tool_env():
-    if not FROZEN:
-        return None
+def _tool_env(parallel_connections=None):
     env = os.environ.copy()
-    env["PATH"] = TOOLS_DIR + os.pathsep + env.get("PATH", "")
+    if FROZEN:
+        current_path = env.get("PATH", "")
+        env["PATH"] = TOOLS_DIR + (os.pathsep + current_path if current_path else "")
+    if parallel_connections is None:
+        with _settings_lock:
+            parallel_connections = YOUTUBE_CONNECTIONS
+    connections = _bounded_int(parallel_connections, 4, 1, 6)
+    env["CLIPDOCK_YOUTUBE_PARALLEL"] = PARALLEL_DOWNLOAD_MODE
+    env["CLIPDOCK_YOUTUBE_CONNECTIONS"] = str(connections)
     return env
+
+
+def _is_youtube_url(url):
+    """True для youtube.com и его поддоменов/алиасов (youtu.be, youtube-nocookie.com и т.п.)."""
+    try:
+        host = urlsplit(url).hostname or ""
+    except ValueError:
+        return False
+    return _normalize_cookie_domain(host) == "youtube.com"
 
 
 def _ytdlp_base():
@@ -580,10 +614,14 @@ def _ytdlp_base():
         base = [exe]
     else:
         base = [sys.executable, "-u", "-m", "yt_dlp"]
+    # yt-dlp сканирует дочерние папки указанной директории в поиске yt_dlp_plugins.
+    base += ["--plugin-dirs", os.path.join(RESOURCE_DIR, "plugins")]
     if DENO_PATH and os.path.isfile(DENO_PATH):
         base += ["--js-runtimes", f"deno:{DENO_PATH}"]
     if PROXY:
         base += ["--proxy", PROXY]
+    if FORCE_IPV4:
+        base += ["--force-ipv4"]
     if YOUTUBE_CLIENTS:
         base += ["--extractor-args", f"youtube:player_client={YOUTUBE_CLIENTS}"]
     return base
@@ -760,8 +798,29 @@ def _terminate_process(proc):
                 capture_output=True,
                 creationflags=SUBPROCESS_NO_WINDOW,
             )
+            return
+        pid = proc.pid
+        getpgid = getattr(os, "getpgid", None)
+        killpg = getattr(os, "killpg", None)
+        pgid = None
+        if getpgid and killpg:
+            try:
+                pgid = getpgid(pid)
+            except OSError:
+                pgid = None
+        sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+        if pgid is not None and pgid == pid and killpg:
+            killpg(pgid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                killpg(pgid, sigkill)
         else:
             proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
     except Exception:
         try:
             proc.kill()
@@ -872,6 +931,11 @@ def _run_download_cmd(job, args, options=None, is_subs_only=False):
     def run_once(cmdline):
         if job.get("cancelled") or timed_out.is_set():
             return 1, []
+        popen_kwargs = (
+            {"creationflags": SUBPROCESS_NO_WINDOW}
+            if os.name == "nt"
+            else {"start_new_session": True}
+        )
         proc = subprocess.Popen(
             cmdline,
             stdout=subprocess.PIPE,
@@ -880,8 +944,8 @@ def _run_download_cmd(job, args, options=None, is_subs_only=False):
             encoding="utf-8",
             errors="replace",
             bufsize=1,
-            env=_tool_env(),
-            creationflags=SUBPROCESS_NO_WINDOW,
+            env=_tool_env(job.get("parallel_connections")),
+            **popen_kwargs,
         )
         with _jobs_lock:
             job["process"] = proc
@@ -1031,6 +1095,162 @@ def _build_section(start, end):
     return f"*{start or '0'}-{end or 'inf'}"
 
 
+def _trim_bounds(options):
+    start_raw = (options.get("start") or "").strip()
+    end_raw = (options.get("end") or "").strip()
+    start = _parse_timestamp(start_raw) if start_raw else 0.0
+    end = _parse_timestamp(end_raw) if end_raw else None
+    if start is None:
+        start = 0.0
+    return start, end
+
+
+def _set_job_stage(job, stage):
+    with _jobs_lock:
+        job["progress"] = {"percent": None, "speed": "", "eta": "", "stage": stage}
+        job["updated"] = time.time()
+
+
+def _run_ffmpeg_job(job, args):
+    """Запустить ffmpeg с возможностью отмены и вернуть (returncode, последняя ошибка)."""
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"] + list(args)
+    popen_kwargs = (
+        {"creationflags": SUBPROCESS_NO_WINDOW}
+        if os.name == "nt"
+        else {"start_new_session": True}
+    )
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=_tool_env(),
+        **popen_kwargs,
+    )
+    with _jobs_lock:
+        job["process"] = proc
+    deadline = time.monotonic() + DOWNLOAD_TIMEOUT
+    try:
+        while proc.poll() is None:
+            if job.get("cancelled"):
+                _terminate_process(proc)
+                break
+            if time.monotonic() >= deadline:
+                _terminate_process(proc)
+                break
+            time.sleep(0.2)
+        try:
+            _, err = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            _terminate_process(proc)
+            _, err = proc.communicate()
+    finally:
+        with _jobs_lock:
+            if job.get("process") is proc:
+                job["process"] = None
+    lines = [line.strip() for line in (err or "").splitlines() if line.strip()]
+    return proc.returncode, (lines[-1] if lines else "")
+
+
+def _run_trim_to(job, source, destination, start, end):
+    _remove_file_quiet(destination)
+    # -ss как выходная опция: при -c copy входной seek в WebM/Opus даёт неточную длительность
+    args = ["-i", source]
+    if start and start > 0:
+        args += ["-ss", f"{start:.3f}"]
+    if end is not None and end > start:
+        args += ["-t", f"{end - start:.3f}"]
+    args += ["-map", "0", "-c", "copy", destination]
+    returncode, detail = _run_ffmpeg_job(job, args)
+    if (
+        returncode != 0
+        or not os.path.isfile(destination)
+        or os.path.getsize(destination) == 0
+    ):
+        _remove_file_quiet(destination)
+        return False, detail or "ffmpeg trim failed"
+    return True, ""
+
+
+def _trim_media_file(job, source, start, end):
+    base, ext = os.path.splitext(source)
+    temp_path = f"{base}.trim{ext}"
+    ok, detail = _run_trim_to(job, source, temp_path, start, end)
+    if not ok:
+        return False, detail
+    try:
+        os.replace(temp_path, source)
+    except OSError as exc:
+        _remove_file_quiet(temp_path)
+        return False, str(exc)
+    return True, ""
+
+
+def _convert_audio_to_mp3(job, source, destination, thumbnail, title, embed_metadata):
+    _remove_file_quiet(destination)
+    args = ["-i", source]
+    has_cover = bool(embed_metadata and thumbnail and os.path.isfile(thumbnail))
+    if has_cover:
+        args += ["-i", thumbnail, "-map", "0:a:0", "-map", "1:v:0", "-c:v", "copy",
+                 "-disposition:v:0", "attached_pic", "-id3v2_version", "3",
+                 "-metadata:s:v", "title=Album cover", "-metadata:s:v", "comment=Cover (front)"]
+    else:
+        args += ["-map", "0:a:0", "-vn"]
+    args += ["-c:a", "libmp3lame", "-q:a", "0"]
+    if embed_metadata and title:
+        args += ["-metadata", f"title={title}"]
+    args += ["-f", "mp3", destination]
+    returncode, detail = _run_ffmpeg_job(job, args)
+    if returncode != 0 or not os.path.isfile(destination) or os.path.getsize(destination) == 0:
+        _remove_file_quiet(destination)
+        return False, detail or "ffmpeg audio conversion failed"
+    return True, ""
+
+
+def _prepare_trimmed_youtube_audio(job_id, job, options, start, end):
+    files = [
+        f for f in glob.glob(os.path.join(DOWNLOAD_DIR, f"{job_id}.*"))
+        if os.path.isfile(f) and ".part" not in os.path.basename(f)
+    ]
+    raw_candidates = [
+        f for f in files
+        if os.path.splitext(f)[1].lower() in _MEDIA_EXTS
+    ]
+    if not raw_candidates:
+        return False, "Downloaded audio file was not found"
+    raw = max(raw_candidates, key=os.path.getsize)
+    ext = os.path.splitext(raw)[1]
+    trimmed = os.path.join(DOWNLOAD_DIR, f"{job_id}.trimmed{ext}")
+    output = os.path.join(DOWNLOAD_DIR, f"{job_id}.mp3")
+
+    _set_job_stage(job, "Trimming...")
+    ok, detail = _run_trim_to(job, raw, trimmed, start, end)
+    if not ok:
+        return False, f"Trim failed: {detail}" if detail else "Trim failed"
+    if job.get("cancelled"):
+        _remove_file_quiet(trimmed)
+        return False, "Download cancelled"
+
+    _set_job_stage(job, "Converting...")
+    embed = bool(options.get("embed_metadata"))
+    thumbnail = ""
+    if embed:
+        for candidate in files:
+            if os.path.splitext(candidate)[1].lower() in (".jpg", ".jpeg", ".png", ".webp"):
+                thumbnail = candidate
+                break
+    ok, detail = _convert_audio_to_mp3(job, trimmed, output, thumbnail, job.get("title"), embed)
+    if not ok:
+        _remove_file_quiet(trimmed)
+        _remove_file_quiet(output)
+        return False, f"Audio conversion failed: {detail}" if detail else "Audio conversion failed"
+    _remove_file_quiet(raw)
+    _remove_file_quiet(trimmed)
+    return True, ""
+
+
 def _subtitle_to_txt(path):
     """Преобразовать SRT/VTT в чистый текст без таймкодов, тегов и дублей строк."""
     try:
@@ -1108,6 +1328,9 @@ def run_download(job_id, url, format_choice, format_id, options=None):
     sub_lang = (options.get("subtitle_lang") or "").strip()
     sub_kind = (options.get("subtitle_kind") or "").strip().lower()
     sidecar_subtitles = False
+    section = None
+    local_trim = False
+    trim_start, trim_end = 0.0, None
 
     if is_subs_only:
         cmd = [
@@ -1134,20 +1357,25 @@ def run_download(job_id, url, format_choice, format_id, options=None):
         cmd = [
             "--no-playlist",
             "--concurrent-fragments", CONCURRENT_FRAGMENTS,
-            "--http-chunk-size", HTTP_CHUNK_SIZE,
             "--retries", "10",
             "--fragment-retries", "10",
             "--socket-timeout", "30",
             "--newline",
             "--progress-template", "download:CLIPDOCK_PROG:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
         ]
+        if HTTP_CHUNK_SIZE.lower() not in CHUNK_OFF_VALUES:
+            cmd += ["--http-chunk-size", HTTP_CHUNK_SIZE]
 
         section = _build_section(options.get("start"), options.get("end"))
+        local_trim = bool(section) and _is_youtube_url(url)
         if section:
-            cmd += ["--download-sections", section]
+            trim_start, trim_end = _trim_bounds(options)
+            # На YouTube ffmpeg-загрузчик с открытым Range режется googlevideo,
+            # поэтому качаем нативно (чанками) и обрезаем уже локальный файл.
+            if not local_trim:
+                cmd += ["--download-sections", section]
 
-        is_youtube = "youtube.com" in url or "youtu.be" in url
-        if options.get("sponsorblock") and is_youtube:
+        if options.get("sponsorblock") and _is_youtube_url(url):
             cmd += ["--sponsorblock-remove", "sponsor,selfpromo"]
 
         if options.get("subtitles"):
@@ -1172,9 +1400,15 @@ def run_download(job_id, url, format_choice, format_id, options=None):
                 sidecar_subtitles = True
 
         if format_choice == "audio":
-            cmd += ["-x", "--audio-format", "mp3", "--audio-quality", "0"]
-            if options.get("embed_metadata"):
-                cmd += ["--embed-thumbnail", "--embed-metadata", "--convert-thumbnails", "jpg"]
+            if local_trim:
+                # Сначала быстро качаем исходный аудиопоток, затем режем и конвертируем локально.
+                cmd += ["-f", "bestaudio/best"]
+                if options.get("embed_metadata"):
+                    cmd += ["--write-thumbnail", "--convert-thumbnails", "jpg"]
+            else:
+                cmd += ["-x", "--audio-format", "mp3", "--audio-quality", "0"]
+                if options.get("embed_metadata"):
+                    cmd += ["--embed-thumbnail", "--embed-metadata", "--convert-thumbnails", "jpg"]
         elif format_choice == "m4a":
             # Оригинальный аудиопоток без пересжатия в mp3
             cmd += ["-f", "bestaudio[ext=m4a]/bestaudio[acodec^=opus]/bestaudio/best"]
@@ -1208,6 +1442,15 @@ def run_download(job_id, url, format_choice, format_id, options=None):
             )
             if not only_sub_errors:
                 _fail_job(job_id, job, _last_ytdlp_error("\n".join(output)))
+                return
+
+        if local_trim and format_choice == "audio":
+            ok, error = _prepare_trimmed_youtube_audio(job_id, job, options, trim_start, trim_end)
+            if job.get("cancelled"):
+                _cancel_job_download(job_id, job)
+                return
+            if not ok:
+                _fail_job(job_id, job, error)
                 return
 
         files = glob.glob(os.path.join(DOWNLOAD_DIR, f"{job_id}.*"))
@@ -1314,6 +1557,16 @@ def run_download(job_id, url, format_choice, format_id, options=None):
         else:
             target = [f for f in media_valid if f.endswith(".mp4")]
         chosen = target[0] if target else media_valid[0]
+
+        if local_trim and format_choice != "audio":
+            _set_job_stage(job, "Trimming...")
+            ok, detail = _trim_media_file(job, chosen, trim_start, trim_end)
+            if job.get("cancelled"):
+                _cancel_job_download(job_id, job)
+                return
+            if not ok:
+                _fail_job(job_id, job, f"Trim failed: {detail}" if detail else "Trim failed")
+                return
 
         subtitle_files = []
         if sidecar_subtitles:
@@ -1585,9 +1838,11 @@ def _extract_subtitles(info):
 def _format_rank(fmt):
     height = fmt.get("height") or 0
     vcodec = str(fmt.get("vcodec") or "none").lower()
+    protocol = str(fmt.get("protocol") or "").split("+")[0].lower()
     is_h264 = vcodec.startswith("avc") or "h264" in vcodec
     codec_pref = 1 if (height <= 1080 and is_h264) else 0
-    return (codec_pref, fmt.get("tbr") or 0)
+    is_direct_http = 1 if protocol in ("http", "https") else 0
+    return (codec_pref, is_direct_http, fmt.get("tbr") or 0)
 
 
 @app.route("/")
@@ -1642,6 +1897,7 @@ def _settings_payload():
                 profiles[domain] = True
         save_dir = SAVE_DIR
         retries = DOWNLOAD_RETRIES
+        parallel_connections = YOUTUBE_CONNECTIONS
         use_browser_cookies = APP_SETTINGS.get("use_browser_cookies", True)
     if os.path.isfile(LEGACY_COOKIES_FILE):
         profiles.setdefault("youtube.com", True)
@@ -1656,6 +1912,7 @@ def _settings_payload():
     return {
         "save_dir": save_dir,
         "download_retries": retries,
+        "parallel_connections": parallel_connections,
         "use_browser_cookies": use_browser_cookies,
         "cookies": cookies,
     }
@@ -1668,7 +1925,7 @@ def get_settings():
 
 @app.route("/api/settings", methods=["POST"])
 def update_settings():
-    global SAVE_DIR, DOWNLOAD_RETRIES
+    global SAVE_DIR, DOWNLOAD_RETRIES, YOUTUBE_CONNECTIONS
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({"error": "Settings must be sent as a JSON object"}), 400
@@ -1704,6 +1961,15 @@ def update_settings():
         return jsonify({"error": "Retries must be a number from 0 to 10"}), 400
     if retries < 0 or retries > 10:
         return jsonify({"error": "Retries must be a number from 0 to 10"}), 400
+    raw_parallel = data.get("parallel_connections", YOUTUBE_CONNECTIONS)
+    if isinstance(raw_parallel, bool):
+        return jsonify({"error": "Parallel connections must be a number from 1 to 6"}), 400
+    try:
+        parallel_connections = int(raw_parallel)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Parallel connections must be a number from 1 to 6"}), 400
+    if parallel_connections < 1 or parallel_connections > 6:
+        return jsonify({"error": "Parallel connections must be a number from 1 to 6"}), 400
     use_browser_cookies = data.get(
         "use_browser_cookies",
         APP_SETTINGS.get("use_browser_cookies", True),
@@ -1715,6 +1981,7 @@ def update_settings():
         previous = dict(APP_SETTINGS)
         APP_SETTINGS["save_dir"] = save_dir
         APP_SETTINGS["download_retries"] = retries
+        APP_SETTINGS["parallel_connections"] = parallel_connections
         APP_SETTINGS["use_browser_cookies"] = use_browser_cookies
         if not _write_settings_locked():
             APP_SETTINGS.clear()
@@ -1722,6 +1989,7 @@ def update_settings():
             return jsonify({"error": "Could not save settings"}), 500
         SAVE_DIR = save_dir
         DOWNLOAD_RETRIES = retries
+        YOUTUBE_CONNECTIONS = parallel_connections
     _clear_info_cache()
     return jsonify(_settings_payload())
 
@@ -2033,6 +2301,7 @@ def start_download():
     with _settings_lock:
         save_dir = SAVE_DIR
         download_retries = DOWNLOAD_RETRIES
+        parallel_connections = YOUTUBE_CONNECTIONS
 
     job_id = uuid.uuid4().hex[:10]
     now = time.time()
@@ -2043,6 +2312,7 @@ def start_download():
         "title": title,
         "save_dir": save_dir,
         "download_retries": download_retries,
+        "parallel_connections": parallel_connections,
         "created": now,
         "updated": now,
         "progress": {"percent": None, "speed": "", "eta": ""},

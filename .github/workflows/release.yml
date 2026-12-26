@@ -40,6 +40,7 @@ jobs:
             --icon static/clipdock.ico `
             --add-data "templates;templates" `
             --add-data "static;static" `
+            --add-data "plugins;plugins" `
             app.py
           Copy-Item README.md dist\ClipDock\README.md
           Copy-Item LICENSE dist\ClipDock\LICENSE

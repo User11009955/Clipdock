@@ -990,6 +990,14 @@
               <option value="9">9</option><option value="10">10</option>
             </select>
           </label>
+          <label class="settings-label" for="settingParallelConnections">
+            Parallel connections
+            <select id="settingParallelConnections" class="settings-input">
+              <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+              <option value="4">4</option><option value="5">5</option><option value="6">6</option>
+            </select>
+          </label>
+          <p class="settings-note">1 uses one connection (standard yt-dlp downloader); 4 is the default; maximum is 6.</p>
           <label class="settings-note">
             <input id="settingBrowserCookies" type="checkbox" checked>
             Use browser cookies automatically when no imported file matches
@@ -1625,6 +1633,7 @@
         if (!res.ok) throw new Error(data.error || 'Could not load settings');
         document.getElementById('settingSaveDir').value = data.save_dir || '';
         document.getElementById('settingRetries').value = String(data.download_retries ?? 3);
+        document.getElementById('settingParallelConnections').value = String(data.parallel_connections ?? 4);
         document.getElementById('settingBrowserCookies').checked = data.use_browser_cookies !== false;
         renderCookieProfiles(data.cookies || []);
       } catch (err) {
@@ -1641,12 +1650,14 @@
           body: JSON.stringify({
             save_dir: document.getElementById('settingSaveDir').value,
             download_retries: Number(document.getElementById('settingRetries').value),
+            parallel_connections: Number(document.getElementById('settingParallelConnections').value),
             use_browser_cookies: document.getElementById('settingBrowserCookies').checked,
           }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Could not save settings');
         document.getElementById('settingSaveDir').value = data.save_dir || '';
+        document.getElementById('settingParallelConnections').value = String(data.parallel_connections ?? 4);
         setSettingsStatus('settingsStatus', 'Settings saved.', 'success');
       } catch (err) {
         setSettingsStatus('settingsStatus', err.message, 'error');

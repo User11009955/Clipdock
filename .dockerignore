@@ -8,6 +8,7 @@ dist
 bin
 downloads
 __pycache__
+tests
 *.pyc
 *.pyo
 history.json
