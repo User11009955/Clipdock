@@ -324,6 +324,8 @@ def _record_history(job_id, job):
         "path": job.get("file", ""),
         "saved": bool(job.get("saved")),
         "subtitles": job.get("subtitles", []),
+        "subtitle_paths": list(job.get("subtitle_paths") or []),
+        "folder": job.get("folder", ""),
         "finished_at": time.time(),
     }
     with _history_lock:
@@ -338,6 +340,39 @@ def _find_history(entry_id):
         for entry in HISTORY:
             if entry.get("id") == entry_id:
                 return dict(entry)
+    return None
+
+
+def _history_subtitle_paths(entry):
+    raw_paths = entry.get("subtitle_paths")
+    if isinstance(raw_paths, list):
+        return [path for path in raw_paths if isinstance(path, str) and path]
+    media_path = entry.get("path") or ""
+    subtitles = entry.get("subtitles") or []
+    if not media_path or not isinstance(subtitles, list):
+        return []
+    base_dir = os.path.dirname(media_path)
+    paths = []
+    for name in subtitles:
+        if not isinstance(name, str) or not name:
+            continue
+        paths.append(name if os.path.isabs(name) else os.path.join(base_dir, name))
+    return paths
+
+
+def _history_existing_subtitles(entry):
+    return [path for path in _history_subtitle_paths(entry) if os.path.isfile(path)]
+
+
+def _history_first_existing_file(entry):
+    if not entry:
+        return None
+    media_path = entry.get("path") or ""
+    if media_path and os.path.isfile(media_path):
+        return media_path
+    for subtitle_path in _history_subtitle_paths(entry):
+        if os.path.isfile(subtitle_path):
+            return subtitle_path
     return None
 
 
@@ -752,6 +787,7 @@ def _fail_job(job_id, job, error):
     with _jobs_lock:
         job["error"] = error
         job["status"] = "error"
+        job["allocated_connections"] = 0
         job["updated"] = time.time()
 
 
@@ -771,6 +807,7 @@ def _finish_job_result(job_id, job, chosen, final_filename, saved, saved_subtitl
             job["subtitle_paths"] = saved_subtitle_paths
             job["progress"] = {"percent": 100.0, "speed": "", "eta": "", "stage": ""}
             job["status"] = "done"
+            job["allocated_connections"] = 0
             job["updated"] = time.time()
             cancelled = False
     if cancelled:
@@ -781,6 +818,7 @@ def _finish_job_result(job_id, job, chosen, final_filename, saved, saved_subtitl
         with _jobs_lock:
             job["error"] = "Download cancelled"
             job["status"] = "error"
+            job["allocated_connections"] = 0
             job["updated"] = time.time()
         return False
     _record_history(job_id, job)
@@ -944,7 +982,7 @@ def _run_download_cmd(job, args, options=None, is_subs_only=False):
             encoding="utf-8",
             errors="replace",
             bufsize=1,
-            env=_tool_env(job.get("parallel_connections")),
+            env=_tool_env(job.get("allocated_connections")),
             **popen_kwargs,
         )
         with _jobs_lock:
@@ -1039,6 +1077,55 @@ def _unique_destination(directory, filename):
     return candidate
 
 
+def _unique_dir(parent, name):
+    os.makedirs(parent, exist_ok=True)
+    base = str(name or "download").strip() or "download"
+    candidate = os.path.join(parent, base)
+    index = 1
+    while True:
+        try:
+            os.makedirs(candidate, exist_ok=False)
+            return candidate
+        except FileExistsError:
+            candidate = os.path.join(parent, f"{base} ({index})")
+            index += 1
+
+
+def _prepare_save_target(save_dir, safe_title, job_id, multiple_files):
+    os.makedirs(save_dir, exist_ok=True)
+    if multiple_files:
+        folder = _unique_dir(save_dir, safe_title or job_id)
+        return folder, folder
+    return save_dir, ""
+
+
+_WINDOWS_PATH_BUDGET = 250
+
+
+def _suffix_len_for_save(file_path, job_id):
+    base = os.path.basename(file_path)
+    rest = base[len(job_id) + 1:] if base.startswith(job_id + ".") else base
+    if rest and "." in rest:
+        return 1 + len(rest)
+    return len(os.path.splitext(base)[1])
+
+
+def _fit_title_for_save(save_dir, safe_title, job_id, files, multiple_files):
+    """На Windows не дать пути в подпапке выйти за классический MAX_PATH."""
+    if not safe_title or not save_dir or os.name != "nt":
+        return safe_title
+    max_suffix = max((_suffix_len_for_save(path, job_id) for path in files), default=0)
+    budget = _WINDOWS_PATH_BUDGET - len(os.path.abspath(save_dir))
+    if multiple_files:
+        max_base = max(1, (budget - 2 - max_suffix) // 2)
+    else:
+        max_base = max(1, budget - 1 - max_suffix)
+    if len(safe_title) <= max_base:
+        return safe_title
+    fitted = safe_title[:max_base].rstrip(" .")
+    return fitted or job_id[:max_base]
+
+
 _WINDOWS_RESERVED_NAMES = {
     "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
     *(f"COM{i}" for i in range(1, 10)),
@@ -1058,6 +1145,24 @@ def _safe_filename_base(title, limit=100):
     if stem in _WINDOWS_RESERVED_NAMES:
         cleaned = "_" + cleaned
     return cleaned
+
+
+def _strip_duplicate_extension(base, ext):
+    """Убрать из имени уже введённое пользователем расширение перед склейкой с ext."""
+    if not base or not ext:
+        return base
+    suffix = ext if ext.startswith(".") else "." + ext
+    if base.lower().endswith(suffix.lower()):
+        trimmed = base[:-len(suffix)].rstrip(" .")
+        if trimmed:
+            return trimmed
+    return base
+
+
+def _preferred_filename_base(job, ext=""):
+    custom = _safe_filename_base(job.get("custom_filename"))
+    base = custom or _safe_filename_base(job.get("title"))
+    return _strip_duplicate_extension(base, ext)
 
 
 def _parse_timestamp(value):
@@ -1103,6 +1208,21 @@ def _trim_bounds(options):
     if start is None:
         start = 0.0
     return start, end
+
+
+def _read_title_marker(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            lines = [line.strip() for line in f if line.strip()]
+        for line in reversed(lines):
+            if line.upper() == "NA":
+                continue
+            return line
+        return ""
+    except OSError:
+        return ""
+    finally:
+        _remove_file_quiet(path)
 
 
 def _set_job_stage(job, stage):
@@ -1251,6 +1371,172 @@ def _prepare_trimmed_youtube_audio(job_id, job, options, start, end):
     return True, ""
 
 
+_SUB_CLOCK_RE = re.compile(r"^(?:(\d{1,3}):)?(\d{1,2}):(\d{2})[.,](\d{1,3})$")
+_ASS_CLOCK_RE = re.compile(r"^(\d+):(\d{2}):(\d{2})\.(\d{2})$")
+_TIMING_LINE_RE = re.compile(r"^\s*(\S+)\s*-->\s*(\S+)(.*)$")
+
+
+def _parse_sub_clock(token):
+    match = _SUB_CLOCK_RE.fullmatch((token or "").strip())
+    if not match:
+        return None
+    ms = int(match.group(4).ljust(3, "0")[:3])
+    return (
+        int(match.group(1) or 0) * 3600
+        + int(match.group(2)) * 60
+        + int(match.group(3))
+        + ms / 1000.0
+    )
+
+
+def _format_sub_clock(seconds, sep=","):
+    total_ms = max(0, int(round(seconds * 1000)))
+    ms = total_ms % 1000
+    total_s = total_ms // 1000
+    h, rem = divmod(total_s, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h:02d}:{m:02d}:{s:02d}{sep}{ms:03d}"
+
+
+def _shift_srt_vtt_text(text, start, end, is_vtt=False):
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    duration = (end - start) if end is not None else None
+    out_blocks = []
+    index = 0
+    changed = False
+    for block in re.split(r"\n\s*\n", normalized):
+        lines = block.split("\n")
+        timing_idx = next((i for i, line in enumerate(lines) if "-->" in line), -1)
+        if timing_idx < 0:
+            out_blocks.append(block)
+            continue
+        match = _TIMING_LINE_RE.match(lines[timing_idx])
+        if not match:
+            out_blocks.append(block)
+            continue
+        cue_start = _parse_sub_clock(match.group(1))
+        cue_end = _parse_sub_clock(match.group(2))
+        if cue_start is None or cue_end is None:
+            out_blocks.append(block)
+            continue
+        new_start = cue_start - start
+        new_end = cue_end - start
+        if duration is not None and new_start >= duration - 0.0005:
+            changed = True
+            continue
+        if new_end <= 0.0005:
+            changed = True
+            continue
+        new_start = max(0.0, new_start)
+        if duration is not None:
+            new_end = min(duration, new_end)
+        if new_end <= new_start:
+            changed = True
+            continue
+        sep = "," if "," in match.group(1) else "."
+        new_timing = (
+            f"{_format_sub_clock(new_start, sep)} --> "
+            f"{_format_sub_clock(new_end, sep)}{match.group(3)}"
+        )
+        prefix = lines[:timing_idx]
+        if prefix and prefix[-1].strip().isdigit():
+            index += 1
+            prefix = prefix[:-1] + [str(index)]
+        out_blocks.append("\n".join(prefix + [new_timing] + lines[timing_idx + 1:]))
+        changed = True
+    if not changed:
+        return text
+    result = "\n\n".join(out_blocks).rstrip()
+    return (result + "\n") if result else ""
+
+
+def _parse_ass_clock(token):
+    match = _ASS_CLOCK_RE.fullmatch((token or "").strip())
+    if not match:
+        return None
+    return (
+        int(match.group(1)) * 3600
+        + int(match.group(2)) * 60
+        + int(match.group(3))
+        + int(match.group(4)) / 100.0
+    )
+
+
+def _format_ass_clock(seconds):
+    total_cs = max(0, int(round(seconds * 100)))
+    h = total_cs // 360000
+    rem = total_cs % 360000
+    m = rem // 6000
+    rem %= 6000
+    s = rem // 100
+    cs = rem % 100
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def _shift_ass_text(text, start, end):
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    duration = (end - start) if end is not None else None
+    changed = False
+    out_lines = []
+    for line in normalized.split("\n"):
+        stripped = line.lstrip()
+        if not (stripped.startswith("Dialogue:") or stripped.startswith("Comment:")):
+            out_lines.append(line)
+            continue
+        kind, rest = stripped.split(":", 1)
+        fields = rest.split(",", 9)
+        if len(fields) < 10:
+            out_lines.append(line)
+            continue
+        cue_start = _parse_ass_clock(fields[1])
+        cue_end = _parse_ass_clock(fields[2])
+        if cue_start is None or cue_end is None:
+            out_lines.append(line)
+            continue
+        new_start = cue_start - start
+        new_end = cue_end - start
+        if (duration is not None and new_start >= duration - 0.005) or new_end <= 0.005:
+            changed = True
+            continue
+        new_start = max(0.0, new_start)
+        if duration is not None:
+            new_end = min(duration, new_end)
+        if new_end <= new_start:
+            changed = True
+            continue
+        fields[1] = _format_ass_clock(new_start)
+        fields[2] = _format_ass_clock(new_end)
+        indent = line[:len(line) - len(stripped)]
+        out_lines.append(indent + kind + ":" + ",".join(fields))
+        changed = True
+    if not changed:
+        return text
+    result = "\n".join(out_lines).rstrip()
+    return (result + "\n") if result else ""
+
+
+def _shift_subtitle_file(path, start, end):
+    if not start and end is None:
+        return
+    if end is not None and end <= start:
+        return
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in (".srt", ".vtt", ".ass", ".ssa"):
+        return
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        if ext in (".srt", ".vtt"):
+            updated = _shift_srt_vtt_text(text, start, end, ext == ".vtt")
+        else:
+            updated = _shift_ass_text(text, start, end)
+        if updated != text:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(updated)
+    except OSError:
+        pass
+
+
 def _subtitle_to_txt(path):
     """Преобразовать SRT/VTT в чистый текст без таймкодов, тегов и дублей строк."""
     try:
@@ -1305,22 +1591,59 @@ def _subtitle_to_txt(path):
     return txt_path
 
 
+def _allocate_parallel_connections(job_id, budget):
+    """Выделить задаче долю общего бюджета соединений. Вызывать под _jobs_lock."""
+    job = jobs.get(job_id)
+    if not job:
+        return 0
+    budget = _bounded_int(budget, 4, 1, 6)
+    if job.get("is_subs_only"):
+        job["allocated_connections"] = 0
+        return 1
+    other_allocated = 0
+    allocated_jobs = 0
+    total_active = 1
+    for other_id, other in jobs.items():
+        if other_id == job_id or not isinstance(other, dict):
+            continue
+        if other.get("is_subs_only"):
+            continue
+        status = other.get("status")
+        if status == "downloading":
+            alloc = _bounded_int(other.get("allocated_connections", 0), 0, 0, 6)
+            if alloc > 0:
+                other_allocated += alloc
+                allocated_jobs += 1
+        if status in ("queued", "downloading"):
+            total_active += 1
+    target_concurrent = min(MAX_WORKERS, max(1, total_active))
+    remaining_slots = max(1, target_concurrent - allocated_jobs)
+    remaining_budget = max(0, budget - other_allocated)
+    allocated = max(1, min(budget, (remaining_budget + remaining_slots - 1) // remaining_slots))
+    job["allocated_connections"] = allocated
+    return allocated
+
+
 def run_download(job_id, url, format_choice, format_id, options=None):
     options = options or {}
     job = jobs.get(job_id)
     if not job:
         return
+    is_subs_only = format_choice == "subs"
     with _jobs_lock:
         if job.get("cancelled"):
             job["error"] = "Download cancelled"
             job["status"] = "error"
+            job["allocated_connections"] = 0
             job["updated"] = time.time()
             return
         job["status"] = "downloading"
+        job["is_subs_only"] = is_subs_only
         job["updated"] = time.time()
+        budget = _bounded_int(job.get("parallel_connections", YOUTUBE_CONNECTIONS), YOUTUBE_CONNECTIONS, 1, 6)
+        _allocate_parallel_connections(job_id, budget)
 
     out_template = os.path.join(DOWNLOAD_DIR, f"{job_id}.%(ext)s")
-    is_subs_only = format_choice == "subs"
 
     sub_format = (options.get("sub_format") or "srt").strip().lower()
     if sub_format not in ("srt", "vtt", "ass", "txt", "embed"):
@@ -1424,10 +1747,17 @@ def run_download(job_id, url, format_choice, format_id, options=None):
         else:
             cmd += ["-f", "bestvideo+bestaudio/best", "--merge-output-format", "mp4"]
 
-    cmd += ["-o", out_template, "--", url]
+    title_marker = os.path.join(DOWNLOAD_DIR, f"{job_id}.title")
+    cmd += [
+        "--print-to-file", "pre_process:%(title)s", title_marker,
+        "-o", out_template, "--", url,
+    ]
 
     try:
         returncode, output, timed_out = _run_download_cmd(job, cmd, options, is_subs_only)
+        resolved_title = _read_title_marker(title_marker)
+        if resolved_title and not str(job.get("title") or "").strip():
+            job["title"] = resolved_title
         if job.get("cancelled"):
             _cancel_job_download(job_id, job)
             return
@@ -1479,7 +1809,11 @@ def run_download(job_id, url, format_choice, format_id, options=None):
             chosen = all_subs[0]
             subtitle_files = all_subs[1:]
             ext = os.path.splitext(chosen)[1]
-            safe_title = _safe_filename_base(job.get("title"))
+            save_dir = job.get("save_dir", SAVE_DIR)
+            safe_title = _preferred_filename_base(job, ext)
+            safe_title = _fit_title_for_save(
+                save_dir, safe_title, job_id, all_subs, len(all_subs) > 1
+            )
             rest = os.path.basename(chosen)[len(job_id) + 1:]
             if safe_title:
                 filename = f"{safe_title}.{rest}" if rest else f"{safe_title}{ext}"
@@ -1493,18 +1827,29 @@ def run_download(job_id, url, format_choice, format_id, options=None):
             target_dir = DOWNLOAD_DIR
             final_filename = filename
             saved = False
-            save_dir = job.get("save_dir", SAVE_DIR)
+            folder_path = ""
+            job["folder"] = ""
             if save_dir:
                 try:
-                    os.makedirs(save_dir, exist_ok=True)
-                    dest = _unique_destination(save_dir, filename)
+                    target_dir, folder_path = _prepare_save_target(
+                        save_dir, safe_title, job_id, len(all_subs) > 1
+                    )
+                    dest = _unique_destination(target_dir, filename)
                     shutil.move(chosen, dest)
                     chosen = dest
                     final_filename = os.path.basename(dest)
-                    target_dir = save_dir
                     saved = True
+                    job["folder"] = folder_path
                 except OSError:
                     saved = False
+                    if folder_path:
+                        try:
+                            os.rmdir(folder_path)
+                        except OSError:
+                            pass
+                    folder_path = ""
+                    job["folder"] = ""
+                    target_dir = DOWNLOAD_DIR
 
             saved_subtitles = []
             saved_subtitle_paths = []
@@ -1575,6 +1920,9 @@ def run_download(job_id, url, format_choice, format_id, options=None):
                 ext_lower = os.path.splitext(base)[1].lower()
                 if base.startswith(job_id + ".") and ext_lower in _SUBTITLE_EXTS:
                     subtitle_files.append(f)
+            if section:
+                for f in subtitle_files:
+                    _shift_subtitle_file(f, trim_start, trim_end)
             if sub_format == "txt":
                 converted_subs = []
                 for f in subtitle_files:
@@ -1583,7 +1931,11 @@ def run_download(job_id, url, format_choice, format_id, options=None):
                 subtitle_files = converted_subs
 
         ext = os.path.splitext(chosen)[1]
-        safe_title = _safe_filename_base(job.get("title"))
+        save_dir = job.get("save_dir", SAVE_DIR)
+        safe_title = _preferred_filename_base(job, ext)
+        safe_title = _fit_title_for_save(
+            save_dir, safe_title, job_id, [chosen] + subtitle_files, len(subtitle_files) > 0
+        )
         filename = f"{safe_title}{ext}" if safe_title else os.path.basename(chosen)
 
         if job.get("cancelled"):
@@ -1593,18 +1945,29 @@ def run_download(job_id, url, format_choice, format_id, options=None):
         target_dir = DOWNLOAD_DIR
         final_filename = filename
         saved = False
-        save_dir = job.get("save_dir", SAVE_DIR)
+        folder_path = ""
+        job["folder"] = ""
         if save_dir:
             try:
-                os.makedirs(save_dir, exist_ok=True)
-                dest = _unique_destination(save_dir, filename)
+                target_dir, folder_path = _prepare_save_target(
+                    save_dir, safe_title, job_id, len(subtitle_files) > 0
+                )
+                dest = _unique_destination(target_dir, filename)
                 shutil.move(chosen, dest)
                 chosen = dest
                 final_filename = os.path.basename(dest)
-                target_dir = save_dir
                 saved = True
+                job["folder"] = folder_path
             except OSError:
                 saved = False
+                if folder_path:
+                    try:
+                        os.rmdir(folder_path)
+                    except OSError:
+                        pass
+                folder_path = ""
+                job["folder"] = ""
+                target_dir = DOWNLOAD_DIR
 
         saved_subtitles = []
         saved_subtitle_paths = []
@@ -2272,6 +2635,9 @@ def start_download():
     format_id = data.get("format_id")
     format_id = format_id.strip() if isinstance(format_id, str) and format_id.strip() else None
     title = _string_field(data, "title")
+    custom_filename = _string_field(data, "filename")
+    if custom_filename and not _safe_filename_base(custom_filename):
+        return jsonify({"error": "Invalid file name"}), 400
     options = {
         "start": _string_field(data, "start"),
         "end": _string_field(data, "end"),
@@ -2310,9 +2676,14 @@ def start_download():
         "status": "queued",
         "url": url,
         "title": title,
+        "custom_filename": custom_filename,
         "save_dir": save_dir,
         "download_retries": download_retries,
         "parallel_connections": parallel_connections,
+        "allocated_connections": 0,
+        "is_subs_only": format_choice == "subs",
+        "folder": "",
+        "subtitle_paths": [],
         "created": now,
         "updated": now,
         "progress": {"percent": None, "speed": "", "eta": ""},
@@ -2381,6 +2752,7 @@ def cancel_download(job_id):
         if job.get("status") == "queued" and job.get("process") is None:
             job["status"] = "error"
             job["error"] = "Download cancelled"
+            job["allocated_connections"] = 0
             return jsonify({"status": "cancelled"})
         proc = job.get("process")
     if proc is not None:
@@ -2435,10 +2807,29 @@ def reveal_file(job_id):
 @app.route("/api/history")
 def get_history():
     with _history_lock:
-        entries = list(reversed(HISTORY))
+        kept = []
+        changed = False
+        for entry in HISTORY:
+            media_path = entry.get("path") or ""
+            has_media = bool(media_path and os.path.isfile(media_path))
+            existing_subs = _history_existing_subtitles(entry)
+            if not has_media and not existing_subs:
+                changed = True
+                continue
+            kept.append((dict(entry), has_media, existing_subs))
+        if changed:
+            HISTORY[:] = [entry for entry, _has_media, _subs in kept]
+            _save_history_locked()
     result = []
-    for entry in entries:
-        path = entry.get("path") or ""
+    for entry, has_media, existing_subtitles in reversed(kept):
+        media_path = entry.get("path") or ""
+        media_ext = os.path.splitext(media_path)[1].lstrip(".").upper() if has_media else ""
+        subtitle_names = [os.path.basename(path) for path in existing_subtitles]
+        subtitle_exts = sorted({
+            ext for ext in (
+                os.path.splitext(path)[1].lstrip(".").upper() for path in existing_subtitles
+            ) if ext
+        })
         result.append({
             "id": entry.get("id"),
             "url": entry.get("url", ""),
@@ -2446,17 +2837,83 @@ def get_history():
             "filename": entry.get("filename", ""),
             "saved": bool(entry.get("saved")),
             "finished_at": entry.get("finished_at"),
-            "exists": bool(path and os.path.isfile(path)),
+            "has_media": has_media,
+            "media_ext": media_ext,
+            "subtitles": subtitle_names,
+            "subtitle_exts": subtitle_exts,
+            "exists": bool(has_media or existing_subtitles),
         })
     return jsonify(result)
+
+
+_HISTORY_CLEAR_RANGES = {
+    "1h": 3600,
+    "24h": 24 * 3600,
+    "7d": 7 * 24 * 3600,
+    "30d": 30 * 24 * 3600,
+}
+
+
+@app.route("/api/history", methods=["DELETE"])
+def delete_history():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid request body"}), 400
+    has_range = "range" in data
+    has_ids = "ids" in data
+    if has_range == has_ids:
+        return jsonify({"error": "Provide either range or ids"}), 400
+
+    if has_range:
+        range_name = data.get("range")
+        if not isinstance(range_name, str):
+            return jsonify({"error": "Invalid range"}), 400
+        if range_name != "all" and range_name not in _HISTORY_CLEAR_RANGES:
+            return jsonify({"error": "Invalid range"}), 400
+        with _history_lock:
+            if range_name == "all":
+                removed = len(HISTORY)
+                HISTORY.clear()
+            else:
+                cutoff = time.time() - _HISTORY_CLEAR_RANGES[range_name]
+                kept = []
+                for entry in HISTORY:
+                    try:
+                        finished_at = float(entry.get("finished_at"))
+                    except (TypeError, ValueError):
+                        kept.append(entry)
+                        continue
+                    if finished_at >= cutoff:
+                        continue
+                    kept.append(entry)
+                removed = len(HISTORY) - len(kept)
+                HISTORY[:] = kept
+            _save_history_locked()
+            remaining = len(HISTORY)
+        return jsonify({"ok": True, "removed": removed, "remaining": remaining})
+
+    ids = data.get("ids")
+    if not isinstance(ids, list) or not ids:
+        return jsonify({"error": "Invalid ids"}), 400
+    if any(not isinstance(entry_id, str) or not entry_id.strip() for entry_id in ids):
+        return jsonify({"error": "Invalid ids"}), 400
+    wanted = set(ids)
+    with _history_lock:
+        kept = [entry for entry in HISTORY if entry.get("id") not in wanted]
+        removed = len(HISTORY) - len(kept)
+        HISTORY[:] = kept
+        _save_history_locked()
+        remaining = len(HISTORY)
+    return jsonify({"ok": True, "removed": removed, "remaining": remaining})
 
 
 @app.route("/api/history/reveal/<entry_id>", methods=["POST"])
 def reveal_history_file(entry_id):
     entry = _find_history(entry_id)
-    if not entry or not entry.get("path") or not os.path.isfile(entry["path"]):
+    target = _history_first_existing_file(entry)
+    if not target:
         return jsonify({"error": "File not found"}), 404
-    if not _reveal_path(entry["path"]):
+    if not _reveal_path(target):
         return jsonify({"error": "Open in folder is not available in this environment"}), 501
     return jsonify({"ok": True})
 
@@ -2464,13 +2921,19 @@ def reveal_history_file(entry_id):
 @app.route("/api/history/file/<entry_id>")
 def history_file(entry_id):
     entry = _find_history(entry_id)
-    if not entry or not entry.get("path") or not os.path.isfile(entry["path"]):
+    target = _history_first_existing_file(entry)
+    if not target:
         return jsonify({"error": "File not found"}), 404
+    media_path = entry.get("path") or ""
+    if target == media_path:
+        download_name = entry.get("filename") or os.path.basename(target)
+    else:
+        download_name = os.path.basename(target)
     return _track_file_transfer(
         send_file(
-            entry["path"],
+            target,
             as_attachment=True,
-            download_name=entry.get("filename") or os.path.basename(entry["path"]),
+            download_name=download_name,
         )
     )
 

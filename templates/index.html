@@ -112,19 +112,6 @@
       0%, 100% { opacity: 1; transform: scale(1); }
       50% { opacity: 0.4; transform: scale(0.85); }
     }
-    .kbd-hint {
-      font-family: var(--mono);
-      font-size: 0.7rem;
-      color: var(--muted-2);
-    }
-    .kbd-hint kbd {
-      padding: 2px 5px;
-      border-radius: 4px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--muted);
-      font-family: inherit;
-    }
     .settings-dialog {
       width: min(600px, calc(100vw - 28px));
       max-height: min(84vh, 760px);
@@ -138,6 +125,16 @@
       box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6);
     }
     .settings-dialog::backdrop { background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(3px); }
+    .settings-dialog {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
+    }
+    .settings-dialog::-webkit-scrollbar { width: 5px; }
+    .settings-dialog::-webkit-scrollbar-track { background: transparent; }
+    .settings-dialog::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 999px;
+    }
     .settings-panel { padding: 20px; }
     .settings-head {
       display: flex;
@@ -262,6 +259,39 @@
       border-color: var(--border-strong);
       color: var(--fg);
     }
+    .settings-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border: 1px solid var(--border-strong);
+      border-radius: 7px;
+      background: var(--surface-2);
+      color: var(--fg);
+      font-family: var(--sans);
+      font-size: 0.74rem;
+      font-weight: 600;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    }
+    .settings-btn svg {
+      width: 14px;
+      height: 14px;
+      color: var(--muted);
+      transition: color 0.15s, transform 0.2s;
+    }
+    .settings-btn:hover {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: #fdba74;
+    }
+    .settings-btn:hover svg {
+      color: var(--accent);
+      transform: rotate(35deg);
+    }
+    .settings-btn:focus-visible {
+      outline: 2px solid var(--accent-border);
+      outline-offset: 2px;
+    }
 
     .dock-bar {
       display: flex;
@@ -385,6 +415,36 @@
       color: var(--muted);
     }
     .sub-format-wrap.disabled { opacity: 0.38; }
+
+    .filename-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex: 1 1 280px;
+      min-width: 220px;
+      padding: 4px 8px 4px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+    .filename-label { white-space: nowrap; }
+    .filename-input {
+      flex: 1 1 auto;
+      width: auto;
+      min-width: 0;
+      padding: 3px 6px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface-2);
+      color: var(--fg);
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      outline: none;
+    }
+    .filename-input:focus { border-color: var(--accent-border); }
+    .filename-input::placeholder { color: var(--muted-2); }
 
     .opt-select {
       padding: 3px 6px;
@@ -802,6 +862,127 @@
     }
     .dl-all-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
+    /* Batch queue */
+    body.batch-mode .options-strip,
+    body.batch-mode #rangeRow,
+    body.batch-mode #cards,
+    body.batch-mode .pill-group { display: none; }
+    .batch-panel {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+    }
+    .batch-panel[hidden], .batch-queue[hidden] { display: none !important; }
+    .batch-preset-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .batch-field {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 0.72rem;
+    }
+    .batch-field.disabled { opacity: 0.38; }
+    .batch-dl-btn { width: auto; margin-left: auto; padding: 7px 12px; font-size: 0.76rem; }
+    .batch-status { min-height: 0; margin-top: 5px; font-family: var(--mono); font-size: 0.66rem; color: var(--muted); }
+    .batch-status:empty { display: none; }
+    .batch-status.error { color: #fca5a5; }
+    .batch-queue {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .batch-card {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 8px 10px 10px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
+      overflow: hidden;
+    }
+    .batch-card.batch-card-error { border-color: rgba(239, 68, 68, 0.5); background: linear-gradient(180deg, rgba(239, 68, 68, 0.06), var(--surface)); }
+    .batch-card-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .batch-thumb {
+      position: relative;
+      width: 76px;
+      min-width: 76px;
+      height: 44px;
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .batch-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .batch-thumb .no-thumb svg { width: 17px; height: 17px; }
+    .batch-thumb .thumb-dur { right: 3px; bottom: 3px; padding: 1px 4px; font-size: 0.56rem; }
+    .batch-thumb.loading { background: linear-gradient(90deg, var(--surface-2) 25%, #242834 50%, var(--surface-2) 75%); background-size: 200% 100%; animation: shimmer 1.4s infinite; }
+    .batch-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .batch-title {
+      font-size: 0.77rem;
+      font-weight: 600;
+      color: var(--fg);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .batch-sub {
+      font-size: 0.64rem;
+      color: var(--muted);
+      font-family: var(--mono);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .batch-sub.batch-info-loading { color: #fdba74; }
+    .batch-remove {
+      align-self: flex-start;
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 1rem;
+      line-height: 1;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .batch-remove:hover { color: #fca5a5; border-color: rgba(239, 68, 68, 0.45); }
+    .batch-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .batch-controls .toggle-chip { padding: 4px 8px; font-size: 0.68rem; }
+    .batch-rename-chip { font-family: var(--sans); line-height: 1.2; }
+    .batch-rename-chip svg { width: 12px; height: 12px; flex-shrink: 0; }
+    .batch-rename-chip.open:not(.active) { border-color: var(--border-strong); color: var(--fg); }
+    .batch-rename-row { display: flex; gap: 6px; align-items: center; }
+    .batch-rename-row .opt-input { flex: 1; min-width: 0; }
+    .batch-select { max-width: 145px; }
+    .batch-sub-select { max-width: 175px; }
+    .batch-trim-row { display: flex; gap: 6px; align-items: center; }
+    .batch-trim-input { padding: 5px 8px; font-size: 0.68rem; }
+    .batch-trim-slider { padding: 0 2px; }
+    .batch-trim-slider .trim-meta { font-size: 0.6rem; }
+    .batch-task-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+    .batch-task-row .card-status { font-size: 0.67rem; }
+    .batch-error { color: #fca5a5; font-family: var(--mono); font-size: 0.65rem; }
+    .batch-error-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+    .batch-error-row .card-status { font-size: 0.67rem; }
+
     /* History Sidebar */
     .sidebar {
       position: sticky;
@@ -818,9 +999,140 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 12px;
+      gap: 6px;
+      margin-bottom: 10px;
       padding-bottom: 10px;
       border-bottom: 1px solid var(--border);
+    }
+    .history-head-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .history-head-actions .ghost-btn {
+      padding: 3px 6px;
+      font-size: 0.64rem;
+    }
+    .ghost-btn.active {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: #fdba74;
+    }
+    .history-search-wrap {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-bottom: 8px;
+    }
+    .history-search {
+      flex: 1;
+      min-width: 0;
+      padding: 6px 8px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      outline: none;
+    }
+    .history-search:focus { border-color: var(--accent-border); }
+    .history-search::placeholder { color: var(--muted-2); }
+    .history-search-clear {
+      padding: 5px 7px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .history-search-clear:hover { color: var(--fg); border-color: var(--border-strong); }
+    .history-clear-panel,
+    .history-select-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 8px;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      font-size: 0.66rem;
+      color: var(--muted);
+    }
+    .history-clear-panel[hidden],
+    .history-select-bar[hidden] { display: none; }
+    .history-clear-panel .opt-select { flex: 1; min-width: 0; }
+    .history-clear-note { flex-basis: 100%; font-size: 0.62rem; color: var(--muted-2); line-height: 1.4; }
+    .history-select-bar .ghost-btn { padding: 4px 7px; font-size: 0.66rem; }
+    .history-select-bar .ghost-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .history-select-bar .danger-btn { color: #fca5a5; border-color: rgba(239, 68, 68, 0.3); }
+    .history-top {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      min-width: 0;
+    }
+    .history-info { flex: 1; min-width: 0; }
+    .hist-check {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 17px;
+      height: 17px;
+      flex-shrink: 0;
+      margin-top: 1px;
+      cursor: pointer;
+    }
+    .hist-check input {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      opacity: 0;
+      cursor: pointer;
+    }
+    .hist-check-box {
+      width: 17px;
+      height: 17px;
+      border: 1.5px solid var(--border-strong);
+      border-radius: 4px;
+      background: var(--bg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+    }
+    .hist-check input:checked + .hist-check-box {
+      background: var(--accent);
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent-border);
+    }
+    .hist-check input:checked + .hist-check-box::after {
+      content: '';
+      width: 5px;
+      height: 9px;
+      border-right: 2px solid #fff;
+      border-bottom: 2px solid #fff;
+      transform: rotate(45deg) translate(-1px, -1px);
+    }
+    .hist-check input:focus-visible + .hist-check-box {
+      outline: 2px solid var(--accent-border);
+      outline-offset: 2px;
+    }
+    .history-item.selected { border-color: var(--accent-border); }
+    .hist-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
     }
     .sidebar-title {
       font-size: 0.76rem;
@@ -847,11 +1159,17 @@
       display: flex;
       flex-direction: column;
       gap: 8px;
-      padding-right: 2px;
+      padding-right: 0;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
     }
-    .history-list::-webkit-scrollbar { width: 5px; }
+    /* Широкая область захвата, но визуально тонкий ползунок за счёт прозрачной рамки. */
+    .history-list::-webkit-scrollbar { width: 11px; }
+    .history-list::-webkit-scrollbar-track { background: transparent; }
     .history-list::-webkit-scrollbar-thumb {
       background: rgba(255, 255, 255, 0.1);
+      background-clip: content-box;
+      border: 3px solid transparent;
       border-radius: 999px;
     }
     .history-empty {
@@ -906,10 +1224,31 @@
       background: var(--surface-hover);
       border-color: var(--border-strong);
     }
+    .hist-btn.copied {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: #fdba74;
+    }
     .hist-missing {
       font-family: var(--mono);
       font-size: 0.65rem;
       color: var(--muted-2);
+    }
+    .hist-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .hist-badge {
+      padding: 2px 6px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 0.6rem;
+      color: var(--muted);
+      white-space: nowrap;
     }
 
     .spin {
@@ -928,7 +1267,6 @@
     @media (max-width: 900px) {
       .workspace { grid-template-columns: minmax(0, 1fr); }
       .sidebar { position: static; max-height: none; }
-      .kbd-hint { display: none; }
     }
     @media (max-width: 540px) {
       .app { padding: 20px 14px 48px; }
@@ -960,8 +1298,13 @@
           <span class="active-dot"></span>
           <span id="activeText">0 active</span>
         </div>
-        <div class="kbd-hint"><kbd>Enter</kbd> to fetch</div>
-        <button type="button" class="ghost-btn" onclick="openSettings()">Settings</button>
+        <button type="button" class="ghost-btn settings-btn" onclick="openSettings()" title="Open settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          <span>Settings</span>
+        </button>
       </div>
     </header>
 
@@ -1094,6 +1437,10 @@
               <option value="embed" id="subFormatEmbed">Embed</option>
             </select>
           </div>
+          <div class="filename-wrap" id="filenameWrap" title="Output file name without extension. Leave empty to use the video title.">
+            <span class="filename-label">File name</span>
+            <input id="customFilename" class="filename-input" type="text" placeholder="Auto (video title)" autocomplete="off" spellcheck="false">
+          </div>
         </div>
 
         <div id="rangeRow" class="range-row">
@@ -1118,6 +1465,47 @@
           </div>
         </div>
 
+        <section id="batchPanel" class="batch-panel" hidden>
+          <div class="batch-preset-row">
+            <label class="batch-field" for="batchPresetFormat">Type
+              <select id="batchPresetFormat" class="opt-select">
+                <option value="video" selected>MP4</option>
+                <option value="audio">MP3</option>
+                <option value="m4a">M4A</option>
+                <option value="subs">SUBS</option>
+              </select>
+            </label>
+            <label class="toggle-chip" id="batchPresetSubsChip" title="Enable subtitles for new cards">
+              <input type="checkbox" id="batchPresetSubs">
+              <span class="dot"></span>
+              <span>Subs</span>
+            </label>
+            <label class="batch-field disabled" id="batchPresetSubFormatWrap" for="batchPresetSubFormat">Format
+              <select id="batchPresetSubFormat" class="opt-select" disabled>
+                <option value="srt" selected>SRT</option>
+                <option value="vtt">VTT</option>
+                <option value="ass">ASS</option>
+                <option value="txt">TXT</option>
+                <option value="embed">Embed</option>
+              </select>
+            </label>
+            <label class="toggle-chip active" id="batchPresetMetadataChip" title="Embed tags and cover for all cards">
+              <input type="checkbox" id="batchPresetMetadata" checked>
+              <span class="dot"></span>
+              <span>Metadata</span>
+            </label>
+            <label class="toggle-chip" id="batchPresetSponsorChip" title="Remove sponsor segments on YouTube">
+              <input type="checkbox" id="batchPresetSponsor">
+              <span class="dot"></span>
+              <span>SponsorBlock</span>
+            </label>
+            <button type="button" class="ghost-btn" onclick="applyBatchPresetToAll()">Apply to all</button>
+            <button type="button" class="dl-all-btn batch-dl-btn" id="batchDownloadAll" onclick="downloadBatchAll()">Download all (0)</button>
+          </div>
+          <div id="batchPresetStatus" class="batch-status" role="status"></div>
+        </section>
+
+        <div id="batchQueue" class="batch-queue" hidden></div>
         <div id="cards" class="cards"></div>
       </main>
 
@@ -1127,7 +1515,31 @@
             History
             <span id="historyCount" class="count-badge">0</span>
           </div>
-          <button type="button" class="ghost-btn" onclick="loadHistory()">Refresh</button>
+          <div class="history-head-actions">
+            <button type="button" class="ghost-btn" id="historyClearToggle" onclick="toggleHistoryClear()">Clear</button>
+            <button type="button" class="ghost-btn" id="historySelectToggle" onclick="toggleHistorySelect()">Select</button>
+            <button type="button" class="ghost-btn" onclick="loadHistory()">Refresh</button>
+          </div>
+        </div>
+        <div id="historyClearPanel" class="history-clear-panel" hidden>
+          <select id="historyClearRange" class="opt-select" aria-label="History clear period">
+            <option value="1h" selected>Last hour</option>
+            <option value="24h">Last 24 hours</option>
+            <option value="7d">Last 7 days</option>
+            <option value="30d">Last 30 days</option>
+            <option value="all">All time</option>
+          </select>
+          <button type="button" class="ghost-btn danger-btn" onclick="confirmClearHistory()">Clear</button>
+          <div class="history-clear-note">Removes history entries only. Files on disk stay untouched.</div>
+        </div>
+        <div class="history-search-wrap">
+          <input id="historySearch" class="history-search" type="search" placeholder="Search history" autocomplete="off">
+          <button type="button" id="historySearchClear" class="history-search-clear" onclick="resetHistorySearch()" title="Reset search" hidden>&times;</button>
+        </div>
+        <div id="historySelectBar" class="history-select-bar" hidden>
+          <button type="button" class="ghost-btn" onclick="selectAllHistory()">Select all</button>
+          <button type="button" class="ghost-btn danger-btn" id="historyDeleteSelected" onclick="deleteSelectedHistory()" disabled>Delete selected (0)</button>
+          <button type="button" class="ghost-btn" onclick="cancelHistorySelect()">Cancel</button>
         </div>
         <div id="history" class="history-list">
           <div class="history-empty">No downloads yet</div>
@@ -1141,10 +1553,66 @@
     let currentFormat = 'video';
     let cardData = [];
     let subsBeforeSubsMode = false;
+    let customFilenameTouched = false;
+    let customFilenameAuto = '';
+    let lastInputUrlKey = '';
     const DEFAULT_TITLE = document.title;
 
     function isAudioFormat(fmt) {
       return fmt === 'audio' || fmt === 'm4a';
+    }
+
+    function sanitizePrefs(raw) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+      const formats = ['video', 'audio', 'm4a', 'subs'];
+      const subFormats = ['srt', 'vtt', 'ass', 'txt', 'embed'];
+      const clean = {};
+      if (formats.includes(raw.format)) clean.format = raw.format;
+      if (typeof raw.subtitles === 'boolean') clean.subtitles = raw.subtitles;
+      if (subFormats.includes(raw.sub_format)) clean.sub_format = raw.sub_format;
+      if (typeof raw.embed_metadata === 'boolean') clean.embed_metadata = raw.embed_metadata;
+      if (typeof raw.sponsorblock === 'boolean') clean.sponsorblock = raw.sponsorblock;
+      return Object.keys(clean).length ? clean : null;
+    }
+
+    function getPreferenceStorage() {
+      try {
+        return typeof localStorage !== 'undefined' ? localStorage : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function loadPrefsFrom(storage) {
+      if (!storage) return null;
+      try {
+        const raw = storage.getItem('clipdock_prefs_v1');
+        if (!raw) return null;
+        return sanitizePrefs(JSON.parse(raw));
+      } catch {
+        return null;
+      }
+    }
+
+    function savePrefsTo(storage, prefs) {
+      const clean = sanitizePrefs(prefs);
+      if (!storage || !clean) return false;
+      try {
+        storage.setItem('clipdock_prefs_v1', JSON.stringify(clean));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function buildGlobalPrefs(format, subtitles, subFormat, embedMetadata, sponsorblock, subsBefore) {
+      return sanitizePrefs({
+        format,
+        subtitles: format === 'subs' ? !!subsBefore : !!subtitles,
+        sub_format: subFormat,
+        embed_metadata: !!embedMetadata,
+        sponsorblock: !!sponsorblock,
+      }) || {};
     }
 
     let trimDuration = 0;
@@ -1176,48 +1644,103 @@
       return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
     }
 
-    function renderTrimTrack() {
-      const sStart = document.getElementById('trimSliderStart');
-      const sEnd = document.getElementById('trimSliderEnd');
-      const fill = document.getElementById('trimFill');
-      const clipLen = document.getElementById('trimClipLen');
+    function parseTrimSeconds(value) {
+      if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+      return parseTimestamp(value == null ? '' : String(value));
+    }
 
-      if (trimDuration <= 0) {
-        fill.style.left = '0%';
-        fill.style.width = '100%';
-        clipLen.textContent = 'Fetch a video to unlock timeline';
+    function computeTrimState(startRaw, endRaw, duration) {
+      const total = Math.max(0, Math.floor(Number(duration) || 0));
+      if (total <= 0) {
+        return { duration: 0, start: 0, end: 0, leftPct: 0, rightPct: 100, clip: 0, useHours: false };
+      }
+      const rawStart = parseTrimSeconds(startRaw);
+      const rawEnd = parseTrimSeconds(endRaw);
+      let start = rawStart === null ? 0 : Math.max(0, Math.min(total, rawStart));
+      let end = rawEnd === null ? total : Math.max(0, Math.min(total, rawEnd));
+      if (start > end) start = end;
+      return {
+        duration: total,
+        start,
+        end,
+        leftPct: (start / total) * 100,
+        rightPct: (end / total) * 100,
+        clip: Math.max(0, end - start),
+        useHours: total >= 3600,
+      };
+    }
+
+    function moveTrimStart(startRaw, endRaw, duration, requested) {
+      const state = computeTrimState(startRaw, endRaw, duration);
+      const total = state.duration;
+      if (total <= 0) return state;
+      let end = state.end;
+      if (end <= 0) end = Math.min(total, 1);
+      let value = Number(requested);
+      if (!Number.isFinite(value)) value = state.start;
+      value = Math.round(value);
+      value = Math.max(0, Math.min(total, value));
+      const maxStart = Math.max(0, Math.min(total, end - 1));
+      if (value > maxStart) value = maxStart;
+      return computeTrimState(value, end, total);
+    }
+
+    function moveTrimEnd(startRaw, endRaw, duration, requested) {
+      const state = computeTrimState(startRaw, endRaw, duration);
+      const total = state.duration;
+      if (total <= 0) return state;
+      let start = state.start;
+      if (start >= total) start = Math.max(0, total - 1);
+      let value = Number(requested);
+      if (!Number.isFinite(value)) value = state.end;
+      value = Math.round(value);
+      value = Math.max(0, Math.min(total, value));
+      const minEnd = Math.min(total, start + 1);
+      if (value < minEnd) value = minEnd;
+      return computeTrimState(start, value, total);
+    }
+
+    function applyTrimTrackVisual(els, state) {
+      if (!els) return;
+      const duration = state && state.duration > 0 ? state.duration : 0;
+      if (els.fill) {
+        els.fill.style.left = duration > 0 ? `${state.leftPct}%` : '0%';
+        els.fill.style.width = duration > 0 ? `${Math.max(0, state.rightPct - state.leftPct)}%` : '100%';
+      }
+      if (duration <= 0) {
+        if (els.clip) els.clip.textContent = 'Fetch a video to unlock timeline';
         return;
       }
+      if (els.start) els.start.style.zIndex = (state.start >= duration * 0.9 && state.start >= state.end) ? 4 : 2;
+      if (els.end) els.end.style.zIndex = 3;
+      if (els.clip) els.clip.textContent = `Clip: ${fmtTimestamp(state.clip, state.useHours)}`;
+      if (els.min) els.min.textContent = fmtTimestamp(0, state.useHours);
+      if (els.max) els.max.textContent = fmtTimestamp(duration, state.useHours);
+    }
 
-      const a = Number(sStart.value);
-      const b = Number(sEnd.value);
-      const leftPct = (a / trimDuration) * 100;
-      const rightPct = (b / trimDuration) * 100;
-
-      fill.style.left = `${leftPct}%`;
-      fill.style.width = `${Math.max(0, rightPct - leftPct)}%`;
-
-      // Чтобы левый бегунок не блокировался правым у самой правой границы
-      sStart.style.zIndex = (a >= trimDuration * 0.9 && a >= b) ? 4 : 2;
-      sEnd.style.zIndex = 3;
-
-      const span = Math.max(0, b - a);
-      clipLen.textContent = `Clip: ${fmtTimestamp(span, trimDuration >= 3600)}`;
+    function renderTrimTrack() {
+      const els = {
+        start: document.getElementById('trimSliderStart'),
+        end: document.getElementById('trimSliderEnd'),
+        fill: document.getElementById('trimFill'),
+        clip: document.getElementById('trimClipLen'),
+        min: document.getElementById('trimMinLabel'),
+        max: document.getElementById('trimMaxLabel'),
+      };
+      applyTrimTrackVisual(els, computeTrimState(els.start.value, els.end.value, trimDuration));
     }
 
     function syncSlidersFromInputs() {
       if (trimDuration <= 0) return;
       const sStart = document.getElementById('trimSliderStart');
       const sEnd = document.getElementById('trimSliderEnd');
-      const rawA = parseTimestamp(document.getElementById('startTime').value);
-      const rawB = parseTimestamp(document.getElementById('endTime').value);
-
-      let a = rawA === null ? 0 : Math.max(0, Math.min(trimDuration, rawA));
-      let b = rawB === null ? trimDuration : Math.max(0, Math.min(trimDuration, rawB));
-      if (a > b) a = b;
-
-      sStart.value = Math.floor(a);
-      sEnd.value = Math.ceil(b);
+      const state = computeTrimState(
+        document.getElementById('startTime').value,
+        document.getElementById('endTime').value,
+        trimDuration
+      );
+      sStart.value = Math.floor(state.start);
+      sEnd.value = Math.ceil(state.end);
       renderTrimTrack();
     }
 
@@ -1257,35 +1780,212 @@
 
     document.getElementById('trimSliderStart').addEventListener('input', e => {
       if (trimDuration <= 0) return;
+      const sStart = e.target;
       const sEnd = document.getElementById('trimSliderEnd');
-      let a = Number(e.target.value);
-      const b = Number(sEnd.value);
-      if (a > b) {
-        a = b;
-        e.target.value = a;
-      }
-      document.getElementById('startTime').value = fmtTimestamp(a, trimDuration >= 3600);
+      const state = moveTrimStart(
+        document.getElementById('startTime').value,
+        document.getElementById('endTime').value,
+        trimDuration,
+        sStart.value
+      );
+      sStart.value = Math.floor(state.start);
+      sEnd.value = Math.ceil(state.end);
+      document.getElementById('startTime').value = fmtTimestamp(state.start, trimDuration >= 3600);
       renderTrimTrack();
     });
 
     document.getElementById('trimSliderEnd').addEventListener('input', e => {
       if (trimDuration <= 0) return;
+      const sEnd = e.target;
       const sStart = document.getElementById('trimSliderStart');
-      const a = Number(sStart.value);
-      let b = Number(e.target.value);
-      if (b < a) {
-        b = a;
-        e.target.value = b;
-      }
-      document.getElementById('endTime').value = fmtTimestamp(b, trimDuration >= 3600);
+      const state = moveTrimEnd(
+        document.getElementById('startTime').value,
+        document.getElementById('endTime').value,
+        trimDuration,
+        sEnd.value
+      );
+      sStart.value = Math.floor(state.start);
+      sEnd.value = Math.ceil(state.end);
+      document.getElementById('endTime').value = fmtTimestamp(state.end, trimDuration >= 3600);
       renderTrimTrack();
     });
 
     document.getElementById('startTime').addEventListener('input', syncSlidersFromInputs);
     document.getElementById('endTime').addEventListener('input', syncSlidersFromInputs);
 
+    function splitConcatenatedUrls(text) {
+      return String(text || '').replace(/([^\s=?&])(?=https?:\/\/)/gi, "$1\n");
+    }
+
     function parseUrls(text) {
-      return [...new Set(text.split(/[\s,]+/).map(u => u.trim()).filter(u => u.startsWith('http')))];
+      return [...new Set(splitConcatenatedUrls(text).split(/[\s,]+/).map(u => u.trim()).filter(u => u.startsWith('http')))];
+    }
+
+    const batchItems = new Map();
+    let batchOrder = [];
+    let batchMode = false;
+    let batchSubsBeforeSubsMode = false;
+    let batchPreset = {
+      format: 'video',
+      subs: false,
+      subFormat: 'srt',
+      sponsorblock: false,
+      embedMetadata: true,
+    };
+    const batchInfoCache = new Map();
+    const batchInfoQueue = [];
+    let batchInfoActive = 0;
+    const BATCH_INFO_CONCURRENCY = 2;
+
+    function normalizeBatchUrl(url) {
+      return String(url || '').trim();
+    }
+
+    function createBatchItem(url, preset) {
+      const p = preset || {};
+      const format = p.format || 'video';
+      return {
+        url: normalizeBatchUrl(url),
+        format,
+        formatId: null,
+        subs: format === 'subs' ? true : !!p.subs,
+        subFormat: p.subFormat || 'srt',
+        trim: false,
+        start: '',
+        end: '',
+        formats: [],
+        tracks: [],
+        selectedSubIdx: -1,
+        customFilename: '',
+        renameOpen: false,
+        renamePrefilled: false,
+        title: '',
+        thumbnail: '',
+        uploader: '',
+        duration: null,
+        infoStatus: 'idle',
+        infoError: '',
+        status: 'idle',
+        jobId: null,
+        progress: null,
+        filename: '',
+        saved: false,
+        downloadedSubtitles: [],
+        error: '',
+        validationError: '',
+      };
+    }
+
+    function syncBatchItems(map, urls, preset) {
+      const ordered = [];
+      const seen = new Set();
+      for (const raw of urls || []) {
+        const url = normalizeBatchUrl(raw);
+        if (!url || seen.has(url)) continue;
+        seen.add(url);
+        let item = map.get(url);
+        if (!item) {
+          item = createBatchItem(url, preset);
+          map.set(url, item);
+        } else {
+          item.url = url;
+        }
+        ordered.push(item);
+      }
+      for (const key of [...map.keys()]) {
+        if (!seen.has(key)) {
+          const item = map.get(key);
+          if (item && item._pollIv && typeof clearInterval === 'function') clearInterval(item._pollIv);
+          map.delete(key);
+        }
+      }
+      return ordered;
+    }
+
+    function applyBatchPreset(map, preset) {
+      const p = preset || {};
+      const format = p.format || 'video';
+      const subs = format === 'subs' ? true : !!p.subs;
+      const subFormat = p.subFormat || 'srt';
+      const items = map instanceof Map ? map.values() : (map || []);
+      for (const item of items) {
+        if (item.format !== format) item.formatId = null;
+        item.format = format;
+        item.subs = subs;
+        item.subFormat = subFormat;
+        item.validationError = '';
+      }
+      return items;
+    }
+
+    function validateBatchItem(item) {
+      if (!item || !item.trim || item.format === 'subs') return '';
+      const startRaw = String(item.start || '').trim();
+      const endRaw = String(item.end || '').trim();
+      const startVal = startRaw ? parseTimestamp(startRaw) : null;
+      const endVal = endRaw ? parseTimestamp(endRaw) : null;
+      if (startRaw && startVal === null) return 'Invalid trim start time';
+      if (endRaw && endVal === null) return 'Invalid trim end time';
+      if (endRaw && endVal !== null && endVal <= 0) return 'Trim end must be greater than zero';
+      if (startRaw && endRaw && startVal !== null && endVal !== null && startVal >= endVal) {
+        return 'Trim start must be before trim end';
+      }
+      return '';
+    }
+
+    function buildBatchDownloadPayload(item, preset) {
+      const p = preset || {};
+      const format = item.format || p.format || 'video';
+      const isSubs = format === 'subs';
+      const subsEnabled = isSubs || !!item.subs;
+      const subFormat = item.subFormat || p.subFormat || 'srt';
+      let start = '';
+      let end = '';
+      if (item.trim && !isSubs) {
+        start = String(item.start || '').trim();
+        end = String(item.end || '').trim();
+        const duration = Number(item.duration) > 0 ? Number(item.duration) : 0;
+        const startVal = start ? parseTimestamp(start) : null;
+        const endVal = end ? parseTimestamp(end) : null;
+        const atBeginning = !start || (startVal !== null && startVal <= 0);
+        const atEnd = duration > 0
+          ? (!end || (endVal !== null && endVal >= duration - 0.5))
+          : !end;
+        if (atBeginning && atEnd) {
+          start = '';
+          end = '';
+        }
+      }
+      let subtitleLang = '';
+      let subtitleKind = '';
+      if (subsEnabled) {
+        const tracks = Array.isArray(item.tracks) ? item.tracks : [];
+        const track = item.selectedSubIdx >= 0 && item.selectedSubIdx < tracks.length
+          ? tracks[item.selectedSubIdx]
+          : null;
+        if (track) {
+          subtitleLang = track.code || '';
+          subtitleKind = track.kind || '';
+        }
+      }
+      const infoReady = item.infoStatus === 'ready';
+      const payload = {
+        url: item.url,
+        format,
+        format_id: format === 'video' && infoReady ? (item.formatId || null) : null,
+        title: infoReady ? (item.title || '') : '',
+        start,
+        end,
+        subtitles: subsEnabled,
+        sub_format: subFormat,
+        subtitle_lang: subtitleLang,
+        subtitle_kind: subtitleKind,
+        sponsorblock: !!p.sponsorblock,
+        embed_metadata: !!p.embedMetadata,
+      };
+      const customFilename = String(item.customFilename || '').trim();
+      if (customFilename) payload.filename = customFilename;
+      return payload;
     }
 
     function shouldExpandPlaylist(url) {
@@ -1310,14 +2010,35 @@
         el.textContent = `${urls.length} link${urls.length === 1 ? '' : 's'} detected`;
         el.classList.add('has-links');
       }
+      const urlKey = urls.join('\n');
+      if (urlKey !== lastInputUrlKey) {
+        lastInputUrlKey = urlKey;
+        resetSingleCustomFilename();
+      }
+      syncBatchFromInput(urls);
+    }
+
+    function resetSingleCustomFilename() {
+      customFilenameTouched = false;
+      customFilenameAuto = '';
+      const input = document.getElementById('customFilename');
+      if (input) input.value = '';
+    }
+
+    function getSingleCustomFilename() {
+      const input = document.getElementById('customFilename');
+      const value = input ? input.value.trim() : '';
+      if (!customFilenameTouched || !value) return '';
+      if (value === String(customFilenameAuto || '').trim()) return '';
+      return value;
     }
 
     async function pasteUrls() {
       try {
-        const text = await navigator.clipboard.readText();
+        const text = splitConcatenatedUrls(await navigator.clipboard.readText()).trim();
         if (!text) return;
         const ta = document.getElementById('urls');
-        ta.value = ta.value.trim() ? `${ta.value.trim()}\n${text.trim()}` : text.trim();
+        ta.value = ta.value.trim() ? `${ta.value.trim()}\n${text}` : text;
         updateUrlMeta();
         ta.focus();
       } catch {
@@ -1441,9 +2162,69 @@
       btn.classList.add('active');
       currentFormat = newFormat;
       syncSubControls();
+      persistSinglePrefs();
       cardData.forEach((c, i) => {
         if (c.status === 'ready') renderCard(i);
       });
+    }
+
+    function collectSinglePrefs() {
+      return buildGlobalPrefs(
+        currentFormat,
+        document.getElementById('optSubs').checked,
+        document.getElementById('subFormat').value,
+        document.getElementById('optTags').checked,
+        document.getElementById('optSponsor').checked,
+        subsBeforeSubsMode
+      );
+    }
+
+    function persistSinglePrefs() {
+      savePrefsTo(getPreferenceStorage(), collectSinglePrefs());
+    }
+
+    function persistBatchPrefs() {
+      savePrefsTo(getPreferenceStorage(), buildGlobalPrefs(
+        batchPreset.format,
+        batchPreset.subs,
+        batchPreset.subFormat,
+        batchPreset.embedMetadata,
+        batchPreset.sponsorblock,
+        batchSubsBeforeSubsMode
+      ));
+    }
+
+    function applySavedPrefs() {
+      const prefs = loadPrefsFrom(getPreferenceStorage());
+      if (!prefs) return;
+      if (prefs.format) {
+        currentFormat = prefs.format;
+        document.querySelectorAll('.pill').forEach(b => {
+          b.classList.toggle('active', b.dataset.format === prefs.format);
+        });
+      }
+      if (typeof prefs.subtitles === 'boolean') {
+        document.getElementById('optSubs').checked = prefs.subtitles;
+        subsBeforeSubsMode = prefs.subtitles;
+      }
+      if (prefs.sub_format) document.getElementById('subFormat').value = prefs.sub_format;
+      if (typeof prefs.embed_metadata === 'boolean') {
+        document.getElementById('optTags').checked = prefs.embed_metadata;
+      }
+      if (typeof prefs.sponsorblock === 'boolean') {
+        document.getElementById('optSponsor').checked = prefs.sponsorblock;
+      }
+      const format = prefs.format || batchPreset.format;
+      batchPreset = {
+        format,
+        subs: format === 'subs'
+          ? true
+          : (typeof prefs.subtitles === 'boolean' ? prefs.subtitles : batchPreset.subs),
+        subFormat: prefs.sub_format || batchPreset.subFormat,
+        sponsorblock: typeof prefs.sponsorblock === 'boolean' ? prefs.sponsorblock : batchPreset.sponsorblock,
+        embedMetadata: typeof prefs.embed_metadata === 'boolean' ? prefs.embed_metadata : batchPreset.embedMetadata,
+      };
+      if (typeof prefs.subtitles === 'boolean') batchSubsBeforeSubsMode = prefs.subtitles;
     }
 
     function fmtDur(s) {
@@ -1519,7 +2300,9 @@
     }
 
     function updateActiveBadge() {
-      const active = cardData.filter(c => c.status === 'queued' || c.status === 'downloading').length;
+      const singleActive = cardData.filter(c => c.status === 'queued' || c.status === 'downloading').length;
+      const batchActive = [...batchItems.values()].filter(c => c.status === 'queued' || c.status === 'downloading').length;
+      const active = singleActive + batchActive;
       const pill = document.getElementById('activePill');
       const text = document.getElementById('activeText');
       pill.classList.toggle('visible', active > 0);
@@ -1718,6 +2501,27 @@
 
     document.getElementById('cookieFile').addEventListener('change', uploadCookies);
     document.getElementById('urls').addEventListener('input', updateUrlMeta);
+    document.getElementById('urls').addEventListener('paste', e => {
+      const clipboard = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+      if (!clipboard) return;
+      e.preventDefault();
+      const ta = e.currentTarget;
+      let text = splitConcatenatedUrls(clipboard).replace(/\r\n?/g, '\n');
+      const start = ta.selectionStart ?? ta.value.length;
+      const end = ta.selectionEnd ?? start;
+      const before = ta.value.slice(0, start);
+      const after = ta.value.slice(end);
+      if (before && !/\s$/.test(before) && /^https?:\/\//i.test(text)) {
+        text = '\n' + text;
+      }
+      if (after && /^https?:\/\//i.test(after) && !/[\r\n]$/.test(text)) {
+        text += '\n';
+      }
+      ta.value = before + text + after;
+      const pos = before.length + text.length;
+      ta.setSelectionRange(pos, pos);
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     document.getElementById('urls').addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); }
     });
@@ -1725,16 +2529,746 @@
     ['optTrim', 'optSponsor', 'optTags'].forEach(id => {
       document.getElementById(id).addEventListener('change', syncSubControls);
     });
+    document.getElementById('customFilename').addEventListener('input', () => {
+      customFilenameTouched = true;
+    });
+    ['optSponsor', 'optTags'].forEach(id => {
+      document.getElementById(id).addEventListener('change', persistSinglePrefs);
+    });
+    document.getElementById('subFormat').addEventListener('change', persistSinglePrefs);
 
     document.getElementById('optSubs').addEventListener('change', () => {
       syncSubControls();
+      persistSinglePrefs();
       cardData.forEach((c, i) => {
         if (c.status === 'ready') renderCard(i);
       });
     });
 
+    ['batchPresetFormat', 'batchPresetSubs', 'batchPresetSubFormat', 'batchPresetMetadata', 'batchPresetSponsor'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('change', onBatchPresetChange);
+    });
+
+    function setBatchStatus(text, kind = '') {
+      const el = document.getElementById('batchPresetStatus');
+      if (!el) return;
+      el.textContent = text || '';
+      el.className = `batch-status${kind ? ` ${kind}` : ''}`;
+    }
+
+    function syncBatchPresetChips() {
+      const formatEl = document.getElementById('batchPresetFormat');
+      const subsEl = document.getElementById('batchPresetSubs');
+      const subFormatEl = document.getElementById('batchPresetSubFormat');
+      const subFormatWrap = document.getElementById('batchPresetSubFormatWrap');
+      const metadataEl = document.getElementById('batchPresetMetadata');
+      const sponsorEl = document.getElementById('batchPresetSponsor');
+      if (!formatEl || !subsEl || !subFormatEl || !subFormatWrap) return;
+      const isSubsFormat = batchPreset.format === 'subs';
+      const subsOn = isSubsFormat || !!batchPreset.subs;
+      formatEl.value = batchPreset.format;
+      subsEl.checked = subsOn;
+      subsEl.disabled = isSubsFormat;
+      subsEl.parentElement.classList.toggle('active', subsOn);
+      subsEl.parentElement.classList.toggle('disabled', isSubsFormat);
+      subFormatEl.value = batchPreset.subFormat || 'srt';
+      subFormatEl.disabled = !subsOn;
+      subFormatWrap.classList.toggle('disabled', !subsOn);
+      metadataEl.checked = !!batchPreset.embedMetadata;
+      metadataEl.parentElement.classList.toggle('active', !!batchPreset.embedMetadata);
+      sponsorEl.checked = !!batchPreset.sponsorblock;
+      sponsorEl.parentElement.classList.toggle('active', !!batchPreset.sponsorblock);
+    }
+
+    function readBatchPresetFromUi() {
+      const formatEl = document.getElementById('batchPresetFormat');
+      const subsEl = document.getElementById('batchPresetSubs');
+      const subFormatEl = document.getElementById('batchPresetSubFormat');
+      const format = formatEl.value;
+      if (format === 'subs') {
+        if (!subsEl.disabled) {
+          batchSubsBeforeSubsMode = subsEl.checked;
+          subsEl.checked = true;
+        }
+      } else if (subsEl.disabled) {
+        subsEl.disabled = false;
+        subsEl.checked = batchSubsBeforeSubsMode;
+      }
+      batchPreset = {
+        format,
+        subs: format === 'subs' ? true : subsEl.checked,
+        subFormat: subFormatEl.value || 'srt',
+        sponsorblock: document.getElementById('batchPresetSponsor').checked,
+        embedMetadata: document.getElementById('batchPresetMetadata').checked,
+      };
+      syncBatchPresetChips();
+    }
+
+    function onBatchPresetChange() {
+      readBatchPresetFromUi();
+      persistBatchPrefs();
+      setBatchStatus('');
+    }
+
+    function setBatchMode(enabled) {
+      batchMode = !!enabled;
+      document.body.classList.toggle('batch-mode', batchMode);
+      const panel = document.getElementById('batchPanel');
+      const queue = document.getElementById('batchQueue');
+      if (panel) panel.hidden = !batchMode;
+      if (queue) {
+        queue.hidden = !batchMode;
+        if (!batchMode) queue.innerHTML = '';
+      }
+      if (!batchMode) setBatchStatus('');
+    }
+
+    function applyBatchInfo(item, data) {
+      item.title = data.title || '';
+      item.thumbnail = data.thumbnail || '';
+      item.uploader = data.uploader || '';
+      item.duration = data.duration;
+      item.formats = data.formats || [];
+      item.tracks = data.subtitles || [];
+      if (
+        item.selectedSubIdx === undefined ||
+        item.selectedSubIdx < 0 ||
+        item.selectedSubIdx >= item.tracks.length
+      ) {
+        item.selectedSubIdx = pickDefaultSubtitleIndex(item.tracks);
+      }
+      item.infoStatus = 'ready';
+      item.infoError = '';
+    }
+
+    function processBatchInfoQueue() {
+      while (batchInfoActive < BATCH_INFO_CONCURRENCY && batchInfoQueue.length) {
+        const url = batchInfoQueue.shift();
+        const item = batchItems.get(url);
+        if (!item) continue;
+        if (item.infoStatus === 'ready') continue;
+        if (batchInfoCache.has(url)) {
+          applyBatchInfo(item, batchInfoCache.get(url));
+          if (batchMode) updateBatchCardDom(item);
+          continue;
+        }
+        item.infoStatus = 'loading';
+        item.infoError = '';
+        batchInfoActive += 1;
+        fetch('/api/info', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url }),
+        })
+          .then(async res => {
+            let data = {};
+            try { data = await res.json(); } catch {}
+            return { ok: res.ok, data };
+          })
+          .then(({ ok, data }) => {
+            if (!batchItems.has(url)) return;
+            const current = batchItems.get(url);
+            if (!ok || data.error) {
+              current.infoStatus = 'error';
+              current.infoError = data.error || 'Could not fetch video info';
+            } else {
+              batchInfoCache.set(url, data);
+              applyBatchInfo(current, data);
+            }
+            if (batchMode) updateBatchCardDom(current);
+          })
+          .catch(err => {
+            if (!batchItems.has(url)) return;
+            const current = batchItems.get(url);
+            current.infoStatus = 'error';
+            current.infoError = err.message || 'Could not fetch video info';
+            if (batchMode) updateBatchCardDom(current);
+          })
+          .finally(() => {
+            batchInfoActive -= 1;
+            processBatchInfoQueue();
+          });
+      }
+    }
+
+    function requestBatchInfo(item) {
+      if (!item || !item.url) return;
+      if (item.infoStatus === 'ready' || item.infoStatus === 'loading') return;
+      if (batchInfoCache.has(item.url)) {
+        applyBatchInfo(item, batchInfoCache.get(item.url));
+        return;
+      }
+      if (!batchInfoQueue.includes(item.url)) batchInfoQueue.push(item.url);
+      processBatchInfoQueue();
+    }
+
+    function syncBatchFromInput(urls) {
+      const wasBatch = batchMode;
+      const ordered = syncBatchItems(batchItems, urls, batchPreset);
+      batchOrder = ordered;
+      const enable = urls.length >= 2;
+      setBatchMode(enable);
+      if (!enable) {
+        updateActiveBadge();
+        if (wasBatch && urls.length === 1) {
+          // Вернулись из пакетного режима в одиночный: сразу показываем превью оставшейся ссылки.
+          setTimeout(() => {
+            const current = parseUrls(document.getElementById('urls').value);
+            if (current.length === 1) go();
+          }, 0);
+        }
+        return;
+      }
+      for (const item of ordered) {
+        if (!item.jobId) {
+          const activeIdx = cardData.findIndex(c =>
+            c.jobId &&
+            normalizeBatchUrl(c.url) === item.url &&
+            (c.status === 'queued' || c.status === 'downloading')
+          );
+          if (activeIdx >= 0) {
+            const active = cardData[activeIdx];
+            item.jobId = active.jobId;
+            item.status = active.status;
+            item.progress = active.progress || null;
+            if (active.title && !item.title) item.title = active.title;
+            if (active._pollIv) clearInterval(active._pollIv);
+            cardData.splice(activeIdx, 1);
+            pollBatchItem(item);
+          }
+        }
+        requestBatchInfo(item);
+      }
+      renderBatchQueue();
+    }
+
+    function applyBatchPresetToAll() {
+      readBatchPresetFromUi();
+      persistBatchPrefs();
+      applyBatchPreset(batchItems, batchPreset);
+      setBatchStatus(`Applied to ${batchOrder.length} card${batchOrder.length === 1 ? '' : 's'}.`);
+      renderBatchQueue();
+    }
+
+    function setBatchItemFormat(idx, value) {
+      const item = batchOrder[idx];
+      if (!item) return;
+      const oldFormat = item.format;
+      if (oldFormat === 'subs' && value !== 'subs') item.subs = item._subsBeforeSubs || false;
+      if (oldFormat !== 'subs' && value === 'subs') {
+        item._subsBeforeSubs = item.subs;
+        item.subs = true;
+      }
+      if (oldFormat !== value) item.formatId = null;
+      item.format = value;
+      if (value !== 'video') item.formatId = null;
+      item.validationError = '';
+      updateBatchCardDom(item);
+    }
+
+    function setBatchItemFormatId(idx, value) {
+      const item = batchOrder[idx];
+      if (!item) return;
+      item.formatId = value || null;
+    }
+
+    function setBatchItemSubs(idx, checked) {
+      const item = batchOrder[idx];
+      if (!item || item.format === 'subs') return;
+      item.subs = !!checked;
+      item.validationError = '';
+      updateBatchCardDom(item);
+    }
+
+    function setBatchItemSubFormat(idx, value) {
+      const item = batchOrder[idx];
+      if (!item) return;
+      item.subFormat = value || 'srt';
+    }
+
+    function setBatchItemSubtitleTrack(idx, value) {
+      const item = batchOrder[idx];
+      if (!item) return;
+      const parsed = parseInt(value, 10);
+      item.selectedSubIdx = Number.isNaN(parsed) ? -1 : parsed;
+    }
+
+    function hasBatchCustomFilename(item) {
+      return !!(item && String(item.customFilename || '').trim());
+    }
+
+    function syncBatchRenameChip(idx) {
+      const item = batchOrder[idx];
+      const chip = document.getElementById(`batch-rename-chip-${idx}`);
+      if (!item || !chip) return;
+      chip.classList.toggle('active', hasBatchCustomFilename(item));
+      chip.classList.toggle('open', !!item.renameOpen);
+    }
+
+    function toggleBatchRename(idx) {
+      const item = batchOrder[idx];
+      if (!item) return;
+      item.renameOpen = !item.renameOpen;
+      if (item.renameOpen && !item.renamePrefilled) {
+        item.renamePrefilled = true;
+        if (!String(item.customFilename || '').trim() && item.title) {
+          item.customFilename = item.title;
+        }
+      }
+      updateBatchCardDom(item);
+    }
+
+    function setBatchItemCustomFilename(idx, value) {
+      const item = batchOrder[idx];
+      if (!item) return;
+      item.customFilename = value == null ? '' : String(value);
+      syncBatchRenameChip(idx);
+    }
+
+    function resetBatchItemCustomFilename(idx) {
+      const item = batchOrder[idx];
+      if (!item) return;
+      item.customFilename = '';
+      item.renamePrefilled = true;
+      const input = document.getElementById(`batch-filename-${idx}`);
+      if (input) input.value = '';
+      syncBatchRenameChip(idx);
+    }
+
+    function batchTrimElements(idx) {
+      return {
+        start: document.getElementById(`batch-trim-start-${idx}`),
+        end: document.getElementById(`batch-trim-end-${idx}`),
+        fill: document.getElementById(`batch-trim-fill-${idx}`),
+        clip: document.getElementById(`batch-trim-clip-${idx}`),
+        min: document.getElementById(`batch-trim-min-${idx}`),
+        max: document.getElementById(`batch-trim-max-${idx}`),
+      };
+    }
+
+    function syncBatchTrimSliderDom(item, idx) {
+      const els = batchTrimElements(idx);
+      if (!els.start || !els.end || !els.fill) return;
+      const state = computeTrimState(item.start, item.end, item.duration);
+      els.start.max = String(state.duration);
+      els.end.max = String(state.duration);
+      els.start.value = String(Math.floor(state.start));
+      els.end.value = String(Math.ceil(state.end));
+      applyTrimTrackVisual(els, state);
+    }
+
+    function clearBatchCardError(idx) {
+      const item = batchOrder[idx];
+      if (item) item.validationError = '';
+      const card = document.getElementById(`batch-card-${idx}`);
+      if (!card) return;
+      card.classList.remove('batch-card-error');
+      const errorEl = card.querySelector('.batch-error');
+      if (errorEl) errorEl.remove();
+    }
+
+    function onBatchTrimSlider(idx, which, value) {
+      const item = batchOrder[idx];
+      if (!item || !(Number(item.duration) > 0)) return;
+      const total = Number(item.duration);
+      const state = which === 'start'
+        ? moveTrimStart(item.start, item.end, total, value)
+        : moveTrimEnd(item.start, item.end, total, value);
+      if (which === 'start') {
+        item.start = fmtTimestamp(state.start, state.useHours);
+        const startInput = document.getElementById(`batch-trim-input-start-${idx}`);
+        if (startInput) startInput.value = item.start;
+      } else {
+        item.end = fmtTimestamp(state.end, state.useHours);
+        const endInput = document.getElementById(`batch-trim-input-end-${idx}`);
+        if (endInput) endInput.value = item.end;
+      }
+      clearBatchCardError(idx);
+      syncBatchTrimSliderDom(item, idx);
+    }
+
+    function setBatchItemTrim(idx, checked) {
+      const item = batchOrder[idx];
+      if (!item || item.format === 'subs') return;
+      item.trim = !!checked;
+      item.validationError = '';
+      updateBatchCardDom(item);
+    }
+
+    function setBatchItemTrimField(idx, field, value) {
+      const item = batchOrder[idx];
+      if (!item) return;
+      if (field === 'start' || field === 'end') item[field] = value;
+      clearBatchCardError(idx);
+      syncBatchTrimSliderDom(item, idx);
+    }
+
+    function removeBatchItem(idx) {
+      const item = batchOrder[idx];
+      if (!item) return;
+      const url = item.url;
+      const ta = document.getElementById('urls');
+      const remaining = parseUrls(ta.value).filter(u => normalizeBatchUrl(u) !== url);
+      ta.value = remaining.join('\n');
+      updateUrlMeta();
+      ta.focus();
+    }
+
+    function batchItemByIndex(idx) {
+      return batchOrder[idx] || null;
+    }
+
+    function applyBatchProgressBar(idx) {
+      const item = batchOrder[idx];
+      const track = document.getElementById(`batch-bar-track-${idx}`);
+      const fill = document.getElementById(`batch-bar-fill-${idx}`);
+      if (!track || !fill || !item) return;
+      track.classList.remove('active', 'indeterminate', 'done');
+      if (item.status === 'done') {
+        track.classList.add('active', 'done');
+        fill.style.width = '100%';
+      } else if (item.status === 'queued' || item.status === 'downloading') {
+        track.classList.add('active');
+        const hasStage = item.progress && item.progress.stage;
+        const pct = item.progress && typeof item.progress.percent === 'number' ? item.progress.percent : null;
+        if (item.status === 'queued' || hasStage || pct === null) {
+          track.classList.add('indeterminate');
+          fill.style.width = '';
+        } else {
+          fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+        }
+      } else {
+        fill.style.width = '0%';
+      }
+    }
+
+    function updateBatchProgress(idx) {
+      const item = batchOrder[idx];
+      const el = document.getElementById(`batch-prog-${idx}`);
+      if (el && item) el.innerHTML = `<span class="spin"></span>${esc(progressText(item))}`;
+      applyBatchProgressBar(idx);
+    }
+
+    function renderBatchCard(item, idx) {
+      const infoReady = item.infoStatus === 'ready';
+      const infoLoading = item.infoStatus === 'loading' || item.infoStatus === 'idle';
+      const titleText = infoReady && item.title ? item.title : item.url;
+      let subText = '';
+      let subClass = 'batch-sub';
+      if (infoReady) {
+        subText = item.uploader || item.url;
+      } else if (item.infoStatus === 'error') {
+        subText = 'Info unavailable';
+      } else {
+        subText = 'Loading info...';
+        subClass += ' batch-info-loading';
+      }
+      let thumbInner = '';
+      if (infoReady && item.thumbnail) {
+        thumbInner = `<img src="${esc(item.thumbnail)}" alt="">`;
+      } else if (!infoLoading) {
+        thumbInner = `<div class="no-thumb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="m10 9 5 3-5 3z"/></svg></div>`;
+      }
+      const durBadge = infoReady && item.duration ? `<span class="thumb-dur">${fmtDur(item.duration)}</span>` : '';
+      const format = item.format || 'video';
+      const isVideo = format === 'video';
+      const isSubsFormat = format === 'subs';
+      const subsEnabled = isSubsFormat || !!item.subs;
+      const formats = Array.isArray(item.formats) ? item.formats : [];
+      const tracks = Array.isArray(item.tracks) ? item.tracks : [];
+      const formatOptions = [['video', 'MP4'], ['audio', 'MP3'], ['m4a', 'M4A'], ['subs', 'SUBS']]
+        .map(([value, label]) => `<option value="${value}"${format === value ? ' selected' : ''}>${label}</option>`)
+        .join('');
+      const qualityOptions = `<option value="">Best</option>` + formats.map(f =>
+        `<option value="${esc(f.id)}"${item.formatId === f.id ? ' selected' : ''}>${esc(f.label)}</option>`
+      ).join('');
+      const subFormatOptions = [['srt', 'SRT'], ['vtt', 'VTT'], ['ass', 'ASS'], ['txt', 'TXT'], ['embed', 'Embed']]
+        .map(([value, label]) => `<option value="${value}"${(item.subFormat || 'srt') === value ? ' selected' : ''}>${label}</option>`)
+        .join('');
+      let subsControls = '';
+      if (subsEnabled) {
+        let trackSelect = '';
+        if (infoReady && tracks.length) {
+          if (item.selectedSubIdx === undefined) item.selectedSubIdx = pickDefaultSubtitleIndex(tracks);
+          trackSelect = `<select class="opt-select batch-select batch-sub-select" title="Subtitle language" onchange="setBatchItemSubtitleTrack(${idx}, this.value)"><option value="-1"${item.selectedSubIdx < 0 ? ' selected' : ''}>Auto</option>${subtitleOptionsHtml(tracks, item.selectedSubIdx)}</select>`;
+        }
+        subsControls = `<select class="opt-select batch-select" title="Subtitle format" onchange="setBatchItemSubFormat(${idx}, this.value)">${subFormatOptions}</select>${trackSelect}`;
+      }
+      const trimOpen = item.trim && !isSubsFormat;
+      const trimState = trimOpen ? computeTrimState(item.start, item.end, item.duration) : null;
+      const trimSlider = trimState && trimState.duration > 0 ? `<div class="trim-slider-box batch-trim-slider" id="batch-trim-box-${idx}">
+          <div class="trim-slider-wrap">
+            <div class="trim-track">
+              <div class="trim-fill" id="batch-trim-fill-${idx}" style="left:${trimState.leftPct}%;width:${Math.max(0, trimState.rightPct - trimState.leftPct)}%"></div>
+            </div>
+            <input type="range" class="trim-range" id="batch-trim-start-${idx}" min="0" max="${trimState.duration}" step="1" value="${Math.floor(trimState.start)}" aria-label="Trim start" oninput="onBatchTrimSlider(${idx}, 'start', this.value)">
+            <input type="range" class="trim-range" id="batch-trim-end-${idx}" min="0" max="${trimState.duration}" step="1" value="${Math.ceil(trimState.end)}" aria-label="Trim end" oninput="onBatchTrimSlider(${idx}, 'end', this.value)">
+          </div>
+          <div class="trim-meta">
+            <span id="batch-trim-min-${idx}">${fmtTimestamp(0, trimState.useHours)}</span>
+            <span id="batch-trim-clip-${idx}" class="trim-clip-len">Clip: ${fmtTimestamp(trimState.clip, trimState.useHours)}</span>
+            <span id="batch-trim-max-${idx}">${fmtTimestamp(trimState.duration, trimState.useHours)}</span>
+          </div>
+        </div>` : '';
+      const trimControls = trimOpen ? `<div class="batch-trim-row">
+          <input type="text" class="opt-input batch-trim-input" id="batch-trim-input-start-${idx}" placeholder="Start (e.g. 00:30)" value="${esc(item.start || '')}" oninput="setBatchItemTrimField(${idx}, 'start', this.value)">
+          <input type="text" class="opt-input batch-trim-input" id="batch-trim-input-end-${idx}" placeholder="End (e.g. 02:15)" value="${esc(item.end || '')}" oninput="setBatchItemTrimField(${idx}, 'end', this.value)">
+        </div>${trimSlider}` : '';
+      const renameOpen = !!item.renameOpen;
+      const hasCustomFilename = hasBatchCustomFilename(item);
+      const renameControls = renameOpen ? `<div class="batch-rename-row">
+          <input type="text" class="opt-input batch-trim-input" id="batch-filename-${idx}" placeholder="Auto (video title)" value="${esc(item.customFilename || '')}" autocomplete="off" spellcheck="false" oninput="setBatchItemCustomFilename(${idx}, this.value)">
+          <button type="button" class="ghost-btn" title="Use video title" onclick="resetBatchItemCustomFilename(${idx})">Auto</button>
+        </div>` : '';
+      let statusHtml = '';
+      if (item.validationError) statusHtml += `<div class="batch-error">${esc(item.validationError)}</div>`;
+      if (item.status === 'queued' || item.status === 'downloading') {
+        statusHtml += `<div class="batch-task-row"><span class="card-status downloading" id="batch-prog-${idx}"><span class="spin"></span>${esc(progressText(item))}</span><button type="button" class="card-dl-btn cancel" onclick="cancelBatchItem(${idx})">Cancel</button></div>`;
+      } else if (item.status === 'done') {
+        const fileName = item.filename || '';
+        const action = item.saved && !IN_DOCKER
+          ? `<button type="button" class="card-dl-btn done" onclick="revealBatchItem(${idx})">Open in Explorer</button>`
+          : `<button type="button" class="card-dl-btn done" onclick="saveBatchItem(${idx})">Save</button>`;
+        statusHtml += `<div class="batch-task-row">${action}<span class="card-status done" title="${esc(fileName)}">${esc(fileName)}</span></div>`;
+      } else if (item.status === 'error') {
+        statusHtml += `<div class="batch-error-row"><span class="card-status error">${esc(friendlyError(item.error || 'Download failed'))}</span></div>`;
+      }
+      const cardClass = `batch-card${item.validationError || item.status === 'error' ? ' batch-card-error' : ''}`;
+      return `<div class="${cardClass}" id="batch-card-${idx}">
+        <div class="batch-card-top">
+          <div class="batch-thumb${infoLoading ? ' loading' : ''}">${thumbInner}${durBadge}</div>
+          <div class="batch-info">
+            <div class="batch-title" title="${esc(titleText)}">${esc(titleText)}</div>
+            <div class="${subClass}" title="${esc(item.infoError || subText)}">${esc(subText)}</div>
+          </div>
+          <button type="button" class="batch-remove" title="Remove link" aria-label="Remove link" onclick="removeBatchItem(${idx})">×</button>
+        </div>
+        <div class="batch-controls">
+          <select class="opt-select batch-select" title="Format" onchange="setBatchItemFormat(${idx}, this.value)">${formatOptions}</select>
+          <select class="opt-select batch-select" title="Quality" onchange="setBatchItemFormatId(${idx}, this.value)"${isVideo ? '' : ' disabled'}>${qualityOptions}</select>
+          <label class="toggle-chip${subsEnabled ? ' active' : ''}${isSubsFormat ? ' disabled' : ''}" title="Subtitles for this card">
+            <input type="checkbox"${subsEnabled ? ' checked' : ''}${isSubsFormat ? ' disabled' : ''} onchange="setBatchItemSubs(${idx}, this.checked)">
+            <span class="dot"></span><span>Subs</span>
+          </label>
+          ${subsControls}
+          <label class="toggle-chip${item.trim ? ' active' : ''}${isSubsFormat ? ' disabled' : ''}" title="Trim this card">
+            <input type="checkbox"${item.trim ? ' checked' : ''}${isSubsFormat ? ' disabled' : ''} onchange="setBatchItemTrim(${idx}, this.checked)">
+            <span class="dot"></span><span>Trim</span>
+          </label>
+          <button type="button" class="toggle-chip batch-rename-chip${hasCustomFilename ? ' active' : ''}${renameOpen ? ' open' : ''}" id="batch-rename-chip-${idx}" title="Set file name for this card" onclick="toggleBatchRename(${idx})">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            <span>Rename</span>
+          </button>
+        </div>
+        ${trimControls}
+        ${renameControls}
+        ${statusHtml}
+        <div class="card-progress-track" id="batch-bar-track-${idx}">
+          <div class="card-progress-fill" id="batch-bar-fill-${idx}"></div>
+        </div>
+      </div>`;
+    }
+
+    function renderBatchQueue() {
+      const btn = document.getElementById('batchDownloadAll');
+      if (btn) btn.textContent = `Download all (${batchOrder.length})`;
+      const container = document.getElementById('batchQueue');
+      if (!container) return;
+      if (!batchMode) {
+        container.innerHTML = '';
+        return;
+      }
+      container.innerHTML = batchOrder.map((item, idx) => renderBatchCard(item, idx)).join('');
+      batchOrder.forEach((item, idx) => {
+        applyBatchProgressBar(idx);
+        syncBatchTrimSliderDom(item, idx);
+      });
+      updateActiveBadge();
+    }
+
+    function updateBatchCardDom(item) {
+      if (!batchMode) return;
+      const idx = batchOrder.indexOf(item);
+      if (idx < 0) return;
+      const current = document.getElementById(`batch-card-${idx}`);
+      if (!current) {
+        renderBatchQueue();
+        return;
+      }
+      current.outerHTML = renderBatchCard(item, idx);
+      applyBatchProgressBar(idx);
+      syncBatchTrimSliderDom(item, idx);
+      updateActiveBadge();
+    }
+
+    async function startBatchItemDownload(item) {
+      const validation = validateBatchItem(item);
+      item.validationError = validation;
+      if (validation) {
+        updateBatchCardDom(item);
+        return false;
+      }
+      if (item.status === 'queued' || item.status === 'downloading' || item.status === 'done') return false;
+      item.status = 'queued';
+      item.error = '';
+      item.progress = null;
+      item.downloadedSubtitles = [];
+      updateBatchCardDom(item);
+      if ('Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+      const payload = buildBatchDownloadPayload(item, batchPreset);
+      try {
+        const res = await fetch('/api/download', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) {
+          item.status = 'error';
+          item.error = data.error || `HTTP ${res.status}`;
+          updateBatchCardDom(item);
+          return false;
+        }
+        item.jobId = data.job_id;
+        pollBatchItem(item);
+        return true;
+      } catch (err) {
+        item.status = 'error';
+        item.error = err.message || 'Download failed';
+        updateBatchCardDom(item);
+        return false;
+      }
+    }
+
+    function downloadBatchAll() {
+      if (!batchOrder.length) return;
+      let invalid = 0;
+      for (const item of batchOrder) {
+        const err = validateBatchItem(item);
+        item.validationError = err;
+        if (err) invalid += 1;
+      }
+      if (invalid) {
+        setBatchStatus(`${invalid} card${invalid === 1 ? '' : 's'} need attention`, 'error');
+        for (const item of batchOrder) updateBatchCardDom(item);
+        return;
+      }
+      for (const item of batchOrder) {
+        if (item.status === 'queued' || item.status === 'downloading' || item.status === 'done') continue;
+        startBatchItemDownload(item);
+      }
+      setBatchStatus(`Starting ${batchOrder.length} download${batchOrder.length === 1 ? '' : 's'}...`);
+    }
+
+    function pollBatchItem(item) {
+      if (item._pollIv) clearInterval(item._pollIv);
+      const iv = setInterval(async () => {
+        if (!batchItems.has(item.url)) {
+          clearInterval(iv);
+          item._pollIv = null;
+          return;
+        }
+        try {
+          const res = await fetch(`/api/status/${item.jobId}`);
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Job not found');
+          if (data.status === 'done') {
+            clearInterval(iv);
+            item._pollIv = null;
+            item.status = 'done';
+            item.filename = data.filename;
+            item.saved = !!data.saved;
+            item.downloadedSubtitles = data.subtitles || [];
+            item.progress = data.progress;
+            if (batchMode) updateBatchCardDom(item);
+            if (!item.saved) saveBatchFile(item);
+            notifyComplete(true, `${item.filename || 'Download'} — download complete`);
+            loadHistory();
+          } else if (data.status === 'error') {
+            clearInterval(iv);
+            item._pollIv = null;
+            item.status = 'error';
+            item.error = data.error;
+            if (batchMode) updateBatchCardDom(item);
+            notifyComplete(false, `${item.title || item.url} — ${friendlyError(item.error || 'Download failed')}`);
+          } else {
+            const prevStatus = item.status;
+            item.status = data.status;
+            item.progress = data.progress;
+            const idx = batchOrder.indexOf(item);
+            if (batchMode && idx >= 0) {
+              if (prevStatus !== item.status) updateBatchCardDom(item);
+              else updateBatchProgress(idx);
+            }
+            updateActiveBadge();
+          }
+        } catch {
+          clearInterval(iv);
+          item._pollIv = null;
+          item.status = 'error';
+          item.error = 'Lost connection to server';
+          if (batchMode) updateBatchCardDom(item);
+        }
+      }, 1000);
+      item._pollIv = iv;
+    }
+
+    function cancelBatchItem(idx) {
+      const item = batchItemByIndex(idx);
+      if (!item || !item.jobId) return;
+      fetch(`/api/cancel/${item.jobId}`, { method: 'POST' }).catch(() => {});
+    }
+
+    function saveBatchFile(item) {
+      if (!item || !item.jobId) return;
+      const a = document.createElement('a');
+      a.href = `/api/file/${item.jobId}`;
+      a.download = item.filename || '';
+      a.click();
+    }
+
+    function saveBatchItem(idx) {
+      saveBatchFile(batchItemByIndex(idx));
+    }
+
+    function revealBatchItem(idx) {
+      const item = batchItemByIndex(idx);
+      if (!item || !item.jobId) return;
+      fetch(`/api/reveal/${item.jobId}`, { method: 'POST' }).catch(() => {});
+    }
+
     async function go() {
-      const urls = parseUrls(document.getElementById('urls').value);
+      let urls = parseUrls(document.getElementById('urls').value);
+      if (!urls.length) return;
+      const ta = document.getElementById('urls');
+      let expandedAny = false;
+      for (let i = 0; i < urls.length; i++) {
+        if (shouldExpandPlaylist(urls[i])) {
+          try {
+            const res = await fetch('/api/playlist', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: urls[i] }),
+            });
+            const data = await res.json();
+            if (data.urls && data.urls.length) {
+              urls.splice(i, 1, ...data.urls);
+              i += data.urls.length - 1;
+              expandedAny = true;
+            }
+          } catch {}
+        }
+      }
+      if (expandedAny) {
+        ta.value = urls.join('\n');
+        updateUrlMeta();
+      } else if (urls.length >= 2) {
+        updateUrlMeta();
+      }
+      if (urls.length >= 2) return;
       if (!urls.length) return;
 
       const activeCards = cardData.filter(c => c.jobId && (c.status === 'queued' || c.status === 'downloading'));
@@ -1754,35 +3288,23 @@
       updateActiveBadge();
 
       for (let i = 0; i < urls.length; i++) {
-        if (shouldExpandPlaylist(urls[i])) {
-          try {
-            const res = await fetch('/api/playlist', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ url: urls[i] }),
-            });
-            const data = await res.json();
-            if (data.urls && data.urls.length) {
-              urls.splice(i, 1, ...data.urls);
-              i += data.urls.length - 1;
-            }
-          } catch {}
-        }
-      }
-
-      for (let i = 0; i < urls.length; i++) {
         const url = urls[i];
         const idx = cardData.length;
         cardData.push({ url, status: 'loading' });
         renderCard(idx);
 
         try {
-          const res = await fetch('/api/info', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url }),
-          });
-          const data = await res.json();
+          let data = batchInfoCache.get(url);
+          if (!data) {
+            const res = await fetch('/api/info', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url }),
+            });
+            data = await res.json();
+            if (!res.ok && !data.error) data.error = `HTTP ${res.status}`;
+            if (!data.error) batchInfoCache.set(url, data);
+          }
           if (data.error) {
             cardData[idx] = { ...cardData[idx], status: 'info-error', error: data.error };
           } else {
@@ -1798,6 +3320,12 @@
               subtitles: data.subtitles || [],
               selectedSubIdx: pickDefaultSubtitleIndex(data.subtitles || []),
             };
+            if (!customFilenameTouched) {
+              const autoName = data.title || '';
+              customFilenameAuto = autoName;
+              const filenameInput = document.getElementById('customFilename');
+              if (filenameInput) filenameInput.value = autoName;
+            }
           }
         } catch (err) {
           cardData[idx] = { ...cardData[idx], status: 'info-error', error: err.message };
@@ -1996,16 +3524,19 @@
       }
 
       try {
+        const payload = {
+          url: c.url,
+          format: currentFormat,
+          format_id: c.selectedFormatId,
+          title: c.title || '',
+          ...dlOpts,
+        };
+        const singleFilename = getSingleCustomFilename();
+        if (singleFilename) payload.filename = singleFilename;
         const res = await fetch('/api/download', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            url: c.url,
-            format: currentFormat,
-            format_id: c.selectedFormatId,
-            title: c.title || '',
-            ...dlOpts,
-          }),
+          body: JSON.stringify(payload),
         });
         const data = await res.json();
         if (data.error) {
@@ -2096,33 +3627,234 @@
       }
     }
 
+    function historyBadge(h) {
+      const subs = Array.isArray(h.subtitles) ? h.subtitles : [];
+      const exts = Array.isArray(h.subtitle_exts) ? h.subtitle_exts : [];
+      const media = h.media_ext || 'FILE';
+      if (h.has_media) {
+        if (!subs.length) return media;
+        if (subs.length === 1) return `${media} + ${exts[0] || 'SUB'}`;
+        return `${media} + ${subs.length} SUB`;
+      }
+      if (subs.length) {
+        if (subs.length === 1) return `${exts[0] || 'SUB'} only`;
+        return 'SUB only';
+      }
+      return '';
+    }
+
+    let historyItems = [];
+    let historyQuery = '';
+    let historyClearOpen = false;
+    let historySelectMode = false;
+    let historySelected = new Set();
+
+    function filterHistoryItems(items, query) {
+      const q = String(query || '').trim().toLowerCase();
+      const list = Array.isArray(items) ? items : [];
+      if (!q) return list;
+      return list.filter(h => {
+        if (!h) return false;
+        const title = String(h.title || '').toLowerCase();
+        const filename = String(h.filename || '').toLowerCase();
+        return title.includes(q) || filename.includes(q);
+      });
+    }
+
+    function syncHistoryControls() {
+      const clearBtn = document.getElementById('historyClearToggle');
+      const clearPanel = document.getElementById('historyClearPanel');
+      const selectBtn = document.getElementById('historySelectToggle');
+      const selectBar = document.getElementById('historySelectBar');
+      const deleteBtn = document.getElementById('historyDeleteSelected');
+      if (clearBtn) clearBtn.classList.toggle('active', historyClearOpen);
+      if (clearPanel) clearPanel.hidden = !historyClearOpen;
+      if (selectBtn) selectBtn.classList.toggle('active', historySelectMode);
+      if (selectBar) selectBar.hidden = !historySelectMode;
+      if (deleteBtn) {
+        deleteBtn.textContent = `Delete selected (${historySelected.size})`;
+        deleteBtn.disabled = historySelected.size === 0;
+      }
+    }
+
+    function toggleHistoryClear() {
+      const wasSelect = historySelectMode;
+      historyClearOpen = !historyClearOpen;
+      if (historyClearOpen) {
+        historySelectMode = false;
+        historySelected.clear();
+      }
+      syncHistoryControls();
+      if (wasSelect) renderHistory(historyItems);
+    }
+
+    function toggleHistorySelect() {
+      historySelectMode = !historySelectMode;
+      historySelected.clear();
+      if (historySelectMode) historyClearOpen = false;
+      syncHistoryControls();
+      renderHistory(historyItems);
+    }
+
+    function cancelHistorySelect() {
+      historySelectMode = false;
+      historySelected.clear();
+      syncHistoryControls();
+      renderHistory(historyItems);
+    }
+
+    function selectAllHistory() {
+      const visible = filterHistoryItems(historyItems, historyQuery);
+      for (const h of visible) historySelected.add(h.id);
+      syncHistoryControls();
+      renderHistory(historyItems);
+    }
+
+    function toggleHistorySelected(id, checked) {
+      if (checked) historySelected.add(id);
+      else historySelected.delete(id);
+      syncHistoryControls();
+      renderHistory(historyItems);
+    }
+
+    async function deleteHistoryEntries(payload) {
+      try {
+        const res = await fetch('/api/history', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    }
+
+    async function confirmClearHistory() {
+      const rangeEl = document.getElementById('historyClearRange');
+      const range = rangeEl ? rangeEl.value : '1h';
+      const ok = await deleteHistoryEntries({ range });
+      if (!ok) return;
+      historyClearOpen = false;
+      historySelected.clear();
+      await loadHistory();
+      syncHistoryControls();
+    }
+
+    async function deleteSelectedHistory() {
+      if (!historySelected.size) return;
+      const ok = await deleteHistoryEntries({ ids: [...historySelected] });
+      if (!ok) return;
+      historySelectMode = false;
+      historySelected.clear();
+      await loadHistory();
+      syncHistoryControls();
+    }
+
+    async function copyHistoryUrl(id, btn) {
+      const item = historyItems.find(h => h.id === id);
+      if (!item || !item.url) return;
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(item.url);
+        copied = true;
+      } catch {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = item.url;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          copied = document.execCommand('copy');
+          ta.remove();
+        } catch {
+          copied = false;
+        }
+      }
+      if (!copied || !btn) return;
+      if (btn._copyTimer) clearTimeout(btn._copyTimer);
+      btn.textContent = 'Copied';
+      btn.classList.add('copied');
+      btn._copyTimer = setTimeout(() => {
+        btn.textContent = 'Copy URL';
+        btn.classList.remove('copied');
+      }, 1500);
+    }
+
+    function onHistorySearchInput(value) {
+      historyQuery = value || '';
+      const clearBtn = document.getElementById('historySearchClear');
+      if (clearBtn) clearBtn.hidden = !historyQuery;
+      renderHistory(historyItems);
+    }
+
+    function resetHistorySearch() {
+      const input = document.getElementById('historySearch');
+      if (input) {
+        input.value = '';
+        input.focus();
+      }
+      onHistorySearchInput('');
+    }
+
     function renderHistory(items) {
+      historyItems = Array.isArray(items) ? items : [];
       const el = document.getElementById('history');
       const countEl = document.getElementById('historyCount');
-      countEl.textContent = items ? items.length : 0;
+      if (countEl) countEl.textContent = historyItems.length;
+      const knownIds = new Set(historyItems.map(h => h.id));
+      for (const id of [...historySelected]) {
+        if (!knownIds.has(id)) historySelected.delete(id);
+      }
+      const searchClear = document.getElementById('historySearchClear');
+      if (searchClear) searchClear.hidden = !historyQuery;
+      syncHistoryControls();
 
-      if (!items || !items.length) {
+      const visible = filterHistoryItems(historyItems, historyQuery);
+      if (!historyItems.length) {
         el.innerHTML = '<div class="history-empty">No downloads yet</div>';
         return;
       }
-      el.innerHTML = items.map(h => {
+      if (!visible.length) {
+        el.innerHTML = '<div class="history-empty">No matching downloads</div>';
+        return;
+      }
+      el.innerHTML = visible.map(h => {
         const title = h.title || h.filename || h.url || 'Untitled';
+        const subs = Array.isArray(h.subtitles) ? h.subtitles : [];
+        const displayName = h.has_media ? (h.filename || '') : (subs[0] || h.filename || '');
+        const badge = historyBadge(h);
+        const selected = historySelected.has(h.id);
+        const check = historySelectMode
+          ? `<label class="hist-check" title="Select"><input type="checkbox"${selected ? ' checked' : ''} onchange="toggleHistorySelected('${esc(h.id)}', this.checked)"><span class="hist-check-box"></span></label>`
+          : '';
         let btn = '';
-        if (h.saved && h.exists && !IN_DOCKER) {
-          btn = `<button type="button" class="hist-btn" onclick="revealHistory('${esc(h.id)}')">Explorer</button>`;
-        } else if (h.exists) {
-          btn = `<a class="hist-btn" href="/api/history/file/${esc(h.id)}">Save</a>`;
-        } else {
-          btn = `<span class="hist-missing">removed</span>`;
+        if (h.exists) {
+          if (h.saved && !IN_DOCKER) {
+            btn = `<button type="button" class="hist-btn" onclick="revealHistory('${esc(h.id)}')">Explorer</button>`;
+          } else {
+            btn = `<a class="hist-btn" href="/api/history/file/${esc(h.id)}">Save</a>`;
+          }
         }
-        return `<div class="history-item">
-          <div>
-            <div class="card-title" title="${esc(title)}">${esc(title)}</div>
-            <div class="card-meta" title="${esc(h.filename || '')}">${esc(h.filename || '')}</div>
+        const copyBtn = h.url
+          ? `<button type="button" class="hist-btn" onclick="copyHistoryUrl('${esc(h.id)}', this)">Copy URL</button>`
+          : '';
+        const actions = (copyBtn || btn) ? `<div class="hist-actions">${copyBtn}${btn}</div>` : '';
+        return `<div class="history-item${selected ? ' selected' : ''}">
+          <div class="history-top">
+            ${check}
+            <div class="history-info">
+              <div class="card-title" title="${esc(title)}">${esc(title)}</div>
+              <div class="card-meta" title="${esc(displayName)}">${esc(displayName)}</div>
+            </div>
           </div>
           <div class="history-foot">
-            <span class="hist-date">${esc(fmtDate(h.finished_at))}</span>
-            ${btn}
+            <div class="hist-meta">
+              ${badge ? `<span class="hist-badge">${esc(badge)}</span>` : ''}
+              <span class="hist-date">${esc(fmtDate(h.finished_at))}</span>
+            </div>
+            ${actions}
           </div>
         </div>`;
       }).join('');
@@ -2143,6 +3875,19 @@
         const data = await res.json();
         for (const job of data.jobs || []) {
           if (!job || !job.job_id) continue;
+          if (batchMode) {
+            const batchItem = batchItems.get(normalizeBatchUrl(job.url || ''));
+            if (batchItem) {
+              if (!batchItem.jobId) {
+                batchItem.jobId = job.job_id;
+                batchItem.status = job.status || 'downloading';
+                batchItem.progress = job.progress || null;
+                if (job.title && !batchItem.title) batchItem.title = job.title;
+                pollBatchItem(batchItem);
+              }
+              continue;
+            }
+          }
           if (cardData.some(c => c.jobId === job.job_id)) continue;
           const idx = cardData.length;
           cardData.push({
@@ -2159,7 +3904,8 @@
           renderCard(idx);
           pollCard(idx);
         }
-        updateActiveBadge();
+        if (batchMode) renderBatchQueue();
+        else updateActiveBadge();
       } catch {}
     }
 
@@ -2181,7 +3927,13 @@
       if (btn) { btn.disabled = false; btn.textContent = 'Download All'; }
     }
 
+    document.getElementById('historySearch').addEventListener('input', e => {
+      onHistorySearchInput(e.target.value);
+    });
+
+    applySavedPrefs();
     syncSubControls();
+    syncBatchPresetChips();
     updateUrlMeta();
     loadActiveJobs();
     loadHistory();
